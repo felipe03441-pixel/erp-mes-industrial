@@ -1,0 +1,154 @@
+{% extends "base.html" %}
+{% block title %}Dashboard Ejecutivo — ERP / MES Industrial{% endblock %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
+  <div>
+    <h4 class="mb-0">Dashboard Ejecutivo — ERP / MES Industrial</h4>
+    <small class="text-muted">Sesión: {{ request.user.username }} · Rol: {{ request.user.get_rol_display }}</small>
+  </div>
+  {% if puede_exportar_reportes %}
+  <div class="d-flex gap-2">
+    <a href="{% url 'core:informe_semanal' %}" class="btn btn-outline-primary btn-sm"><i class="bi bi-bar-chart-line me-1"></i>Informe Semanal</a>
+    <a href="{% url 'core:informe_semanal_excel' %}" class="btn btn-success btn-sm"><i class="bi bi-file-earmark-excel me-1"></i>Exportar .xlsx</a>
+    <a href="{% url 'core:calendario_entregas_ics' %}" class="btn btn-outline-info btn-sm"><i class="bi bi-calendar-event me-1"></i>Entregas .ics</a>
+  </div>
+  {% endif %}
+</div>
+
+{% if puede_ver_finanzas %}
+<div class="row g-3 mb-4">
+  <div class="col-md-3">
+    <div class="card shadow-sm border-0"><div class="card-body">
+      <div class="text-muted small">Venta Activa (sin IVA)</div>
+      <div class="fs-4 fw-bold text-primary">${{ venta_activa_total|floatformat:0 }}</div>
+      <div class="small text-muted">{{ ordenes_activas }} OP activas ({{ ordenes_despacho_parcial }} parcial)</div>
+    </div></div>
+  </div>
+  <div class="col-md-3">
+    <div class="card shadow-sm border-0"><div class="card-body">
+      <div class="text-muted small">Costo Real Total Activo</div>
+      <div class="fs-4 fw-bold">${{ costo_real_total_activo|floatformat:0 }}</div>
+      <div class="small text-muted">Utilidad: ${{ utilidad_real_total|floatformat:0 }}</div>
+    </div></div>
+  </div>
+  <div class="col-md-3">
+    <div class="card shadow-sm border-0 border-start border-4 {% if margen_promedio_pct >= 60 %}border-success{% else %}border-danger{% endif %}"><div class="card-body">
+      <div class="text-muted small">Margen Promedio vs. Meta 60 %</div>
+      <div class="fs-4 fw-bold {% if margen_promedio_pct >= 60 %}text-success{% else %}text-danger{% endif %}">{{ margen_promedio_pct }} %</div>
+      <div class="small text-muted">Brecha: {{ brecha_meta_60 }} pp · {{ ordenes_bajo_meta }} bajo meta</div>
+    </div></div>
+  </div>
+  <div class="col-md-3">
+    <div class="card shadow-sm border-0 border-start border-4 {% if novedades_abiertas_count > 0 or mantenimientos_vencidos_count > 0 or materiales_bajo_minimo > 0 %}border-warning{% else %}border-success{% endif %}"><div class="card-body">
+      <div class="text-muted small">Alertas Operativas</div>
+      <div class="small mt-1">
+        <div>Stock bajo mín.: <strong class="text-danger">{{ materiales_bajo_minimo }}</strong></div>
+        <div>Novedades / No Cal.: <strong>{{ novedades_abiertas_count }}</strong> / <strong>{{ reclamos_abiertos }}</strong></div>
+        <div>Mant. vencidos / próx.: <strong class="text-danger">{{ mantenimientos_vencidos_count }}</strong> / {{ mantenimientos_alerta_count }}</div>
+      </div>
+    </div></div>
+  </div>
+</div>
+{% else %}
+<div class="row g-3 mb-4">
+  <div class="col-md-3"><div class="card shadow-sm border-0"><div class="card-body">
+    <div class="text-muted small">Órdenes Activas / Parciales</div>
+    <div class="fs-3 fw-bold">{{ ordenes_activas }} <small class="fs-6 text-warning">({{ ordenes_despacho_parcial }} parc.)</small></div>
+    <a href="{% url 'core:orden_list' %}" class="small text-decoration-none">Ver órdenes →</a>
+  </div></div></div>
+  <div class="col-md-3"><div class="card shadow-sm border-0"><div class="card-body">
+    <div class="text-muted small">Alertas Stock Bajo Mínimo</div>
+    <div class="fs-3 fw-bold {% if materiales_bajo_minimo > 0 %}text-danger{% else %}text-success{% endif %}">{{ materiales_bajo_minimo }}</div>
+    <a href="{% url 'core:material_list' %}?solo_alerta=1" class="small text-decoration-none">Ver catálogo →</a>
+  </div></div></div>
+  <div class="col-md-3"><div class="card shadow-sm border-0"><div class="card-body">
+    <div class="text-muted small">Novedades / Préstamos Contr.</div>
+    <div class="fs-3 fw-bold text-warning">{{ novedades_abiertas_count }} <small class="fs-6 text-info">/ {{ herramientas_en_contratista }} herr.</small></div>
+    <a href="{% url 'core:novedad_list' %}" class="small text-decoration-none">Gestionar novedades →</a>
+  </div></div></div>
+  <div class="col-md-3"><div class="card shadow-sm border-0"><div class="card-body">
+    {% if not es_almacen %}
+      <div class="text-muted small">Costo Operativo Activo / Mant.</div>
+      <div class="fs-5 fw-bold">${{ costo_real_total_activo|floatformat:0 }}</div>
+      <div class="small text-muted">{{ maquinas_en_mantenimiento }} máq. en mant. · {{ mantenimientos_alerta_count }} alertas</div>
+    {% else %}
+      <div class="text-muted small">Movimientos en Kardex</div>
+      <div class="fs-3 fw-bold">{{ total_movimientos }}</div>
+      <a href="{% url 'core:kardex_list' %}" class="small text-decoration-none">Ir al Kardex →</a>
+    {% endif %}
+  </div></div></div>
+</div>
+{% endif %}
+
+<div class="card shadow-sm border-0 mb-4">
+  <div class="card-header bg-white fw-semibold d-flex justify-content-between align-items-center">
+    <span>{% if puede_ver_finanzas %}Rentabilidad de Órdenes Activas vs. Meta 60 %{% else %}Seguimiento de Órdenes Activas{% endif %}</span>
+    <a href="{% url 'core:orden_list' %}" class="small text-decoration-none">Ver todas →</a>
+  </div>
+  <div class="table-responsive">
+    <table class="table table-sm table-hover align-middle mb-0">
+      <thead class="table-light">
+        <tr>
+          <th>OP</th>
+          <th>Cliente / Destino</th>
+          <th>Entrega</th>
+          <th>Estado</th>
+          {% if not es_almacen %}
+            {% if puede_ver_finanzas %}<th class="text-end">Venta</th>{% endif %}
+            <th class="text-end">Costo Real</th>
+            {% if puede_ver_finanzas %}<th class="text-end">Utilidad</th><th class="text-end">% Margen</th>{% endif %}
+          {% endif %}
+          <th class="text-end">Acciones</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for f in filas_ordenes_activas %}
+        <tr class="{% if puede_ver_finanzas and f.op.valor_venta_aprobado > 0 and not f.rentabilidad.cumple_meta %}table-danger{% elif f.op.estado == 'DESPACHO_PARCIAL' %}table-warning{% endif %}">
+          <td class="fw-semibold">{{ f.op.codigo_op }}</td>
+          <td class="small"><strong>{{ f.op.cliente.razon_social }}</strong><br><span class="text-muted">{{ f.op.destino.nombre_destino }}</span></td>
+          <td class="small">{{ f.op.fecha_compromiso_entrega }}</td>
+          <td><span class="badge {% if f.op.estado == 'DESPACHO_PARCIAL' %}bg-warning text-dark{% else %}bg-primary{% endif %}">{{ f.op.get_estado_display }}</span></td>
+          {% if not es_almacen %}
+            {% if puede_ver_finanzas %}<td class="text-end">${{ f.op.valor_venta_aprobado|floatformat:0 }}</td>{% endif %}
+            <td class="text-end">${{ f.rentabilidad.costo_total_real|floatformat:0 }}</td>
+            {% if puede_ver_finanzas %}
+              <td class="text-end">${{ f.rentabilidad.utilidad_real|floatformat:0 }}</td>
+              <td class="text-end"><span class="badge {% if f.rentabilidad.cumple_meta %}bg-success{% else %}bg-danger{% endif %}">{{ f.rentabilidad.margen_real_pct }} %</span></td>
+            {% endif %}
+          {% endif %}
+          <td class="text-end text-nowrap">
+            <a href="{% url 'core:orden_detail' f.op.pk %}" class="btn btn-outline-primary btn-sm">Ficha</a>
+            {% if puede_exportar_reportes %}
+              <a href="{% url 'core:orden_ics' f.op.pk %}" class="btn btn-outline-info btn-sm" title="Descargar recordatorio .ics"><i class="bi bi-calendar-plus"></i></a>
+            {% endif %}
+          </td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="9" class="text-center text-muted py-4">Sin órdenes activas.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+{% if materiales_alerta_lista %}
+<div class="card shadow-sm border-0">
+  <div class="card-header bg-white fw-semibold text-danger"><i class="bi bi-exclamation-octagon me-1"></i>Materiales con Stock Bajo Mínimo</div>
+  <div class="table-responsive">
+    <table class="table table-sm mb-0">
+      <thead class="table-light"><tr><th>Código</th><th>Descripción</th><th class="text-end">Saldo Actual</th><th class="text-end">Stock Mínimo</th></tr></thead>
+      <tbody>
+        {% for m in materiales_alerta_lista %}
+        <tr>
+          <td class="fw-semibold">{{ m.codigo_nuevo }}</td>
+          <td>{{ m.descripcion }}</td>
+          <td class="text-end text-danger fw-bold">{{ m.saldo_actual|floatformat:2 }} {{ m.unidad_medida }}</td>
+          <td class="text-end">{{ m.stock_minimo|floatformat:2 }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,90 @@
+{% extends "base.html" %}
+{% block title %}{{ remision.numero_remision }} — Préstamo Contratista{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <div>
+    <h4 class="mb-0">
+      {{ remision.numero_remision }} — {{ remision.contratista.nombre_razon_social }}
+      <span class="badge {% if remision.estado == 'EN_POSESION_CONTRATISTA' or remision.estado == 'DEVOLUCION_PARCIAL' %}bg-warning text-dark{% else %}bg-success{% endif %} fs-6 ms-2">{{ remision.get_estado_display }}</span>
+    </h4>
+    <small class="text-muted">Orden: <a href="{% url 'core:orden_detail' remision.orden.pk %}">{{ remision.orden.codigo_op }}</a> · Entrega: {{ remision.fecha_entrega }} · Límite devolución: {{ remision.fecha_limite_devolucion }}{% if remision.numero_acta_cierre %} · Acta: <strong>{{ remision.numero_acta_cierre }}</strong>{% endif %}</small>
+  </div>
+  <a href="{% url 'core:remision_contratista_list' %}" class="btn btn-outline-secondary btn-sm">← Volver</a>
+</div>
+<div class="row g-4">
+  <div class="col-lg-8">
+    <div class="card shadow-sm border-0">
+      <div class="card-header bg-white fw-semibold">Herramientas Prestadas en esta Remisión</div>
+      <div class="table-responsive">
+        <table class="table table-sm table-hover align-middle mb-0">
+          <thead class="table-light"><tr><th>Código</th><th>Herramienta</th><th>Estado Ítem</th><th class="text-end">Reposición</th>{% if puede_operar %}<th>Resolver Devolución / Reposición</th>{% endif %}</tr></thead>
+          <tbody>
+            {% for d in detalles %}
+            <tr>
+              <td class="fw-semibold">{{ d.herramienta.codigo_activo }}</td>
+              <td>{{ d.herramienta.descripcion }}</td>
+              <td><span class="badge {% if d.estado_item == 'EN_POSESION_CONTRATISTA' %}bg-warning text-dark{% elif d.estado_item == 'COBRADA_REPOSICION' %}bg-danger{% else %}bg-success{% endif %}">{{ d.get_estado_item_display }}</span></td>
+              <td class="text-end">${{ d.valor_reposicion_aplicado|floatformat:0 }}</td>
+              {% if puede_operar %}
+              <td>
+                {% if d.estado_item == 'EN_POSESION_CONTRATISTA' %}
+                <form method="post" action="{% url 'core:remision_contratista_resolver_item' d.pk %}" class="d-flex gap-1 m-0">
+                  {% csrf_token %}
+                  <select name="estado_item" class="form-select form-select-sm">
+                    <option value="DEVUELTA_CONFORME">Devuelta Conforme</option>
+                    <option value="REPUESTA_FISICA">Repuesta Físicamente</option>
+                    <option value="COBRADA_REPOSICION">Cobrada / Descontada</option>
+                  </select>
+                  <button class="btn btn-outline-success btn-sm">Aplicar</button>
+                </form>
+                {% else %}<span class="small text-muted">Resuelta</span>{% endif %}
+              </td>
+              {% endif %}
+            </tr>
+            {% empty %}
+            <tr><td colspan="5" class="text-center text-muted py-3">Sin herramientas asignadas aún.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+  <div class="col-lg-4">
+    {% if puede_operar and remision.estado != 'CERRADA_DEVUELTA' and remision.estado != 'CERRADA_CON_REPOSICION' %}
+    <div class="card shadow-sm border-0 mb-3">
+      <div class="card-header bg-white fw-semibold">Agregar Herramienta Disponible</div>
+      <div class="card-body">
+        <form method="post" novalidate>
+          {% csrf_token %}
+          {% for field in add_form %}
+          <div class="mb-2">
+            <label class="form-label small fw-semibold" for="{{ field.id_for_label }}">{{ field.label }}</label>
+            {{ field }}
+          </div>
+          {% endfor %}
+          <button type="submit" class="btn btn-primary btn-sm w-100">Entregar a Contratista</button>
+        </form>
+      </div>
+    </div>
+    {% endif %}
+    {% if puede_cerrar and remision.estado != 'CERRADA_DEVUELTA' and remision.estado != 'CERRADA_CON_REPOSICION' %}
+    <div class="card shadow-sm border-0">
+      <div class="card-header bg-white fw-semibold">Cerrar Responsabilidad con Acta</div>
+      <div class="card-body">
+        <p class="small text-muted">Solo se permite cerrar cuando ninguna herramienta sigue en estado <code>EN_POSESION_CONTRATISTA</code>.</p>
+        <form method="post" action="{% url 'core:remision_contratista_cerrar' remision.pk %}" novalidate>
+          {% csrf_token %}
+          {% for field in close_form %}
+          <div class="mb-2">
+            <label class="form-label small fw-semibold" for="{{ field.id_for_label }}">{{ field.label }}</label>
+            {{ field }}
+          </div>
+          {% endfor %}
+          <button type="submit" class="btn btn-success btn-sm w-100">Cerrar Remisión con Acta</button>
+        </form>
+      </div>
+    </div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

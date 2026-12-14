@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}Remisiones de Despacho — ERP / MES{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <h4 class="mb-0">Remisiones de Despacho a Predios</h4>
+  {% if puede_crear %}
+    <a href="{% url 'core:remision_create' %}" class="btn btn-primary btn-sm"><i class="bi bi-plus-lg me-1"></i>Nueva Remisión</a>
+  {% endif %}
+</div>
+<form method="get" class="row g-2 mb-3">
+  <div class="col-md-3">
+    <select name="estado" class="form-select form-select-sm">
+      <option value="">Todos los estados</option>
+      {% for val, lbl in estados %}
+        <option value="{{ val }}" {% if estado_sel == val %}selected{% endif %}>{{ lbl }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div class="col-auto"><button class="btn btn-outline-secondary btn-sm">Filtrar</button></div>
+</form>
+<div class="card shadow-sm border-0">
+  <div class="table-responsive">
+    <table class="table table-hover align-middle mb-0">
+      <thead class="table-light">
+        <tr><th>Remisión</th><th>Fecha</th><th>Orden OP</th><th>Cliente / Destino</th><th>Firma Salida</th><th>Recibe en Campo</th><th>Estado</th><th class="text-end">Acción</th></tr>
+      </thead>
+      <tbody>
+        {% for r in remisiones %}
+        <tr>
+          <td class="fw-semibold">{{ r.numero_remision }}</td>
+          <td>{{ r.fecha_despacho }}</td>
+          <td><a href="{% url 'core:orden_detail' r.orden.pk %}" class="text-decoration-none">{{ r.orden.codigo_op }}</a></td>
+          <td>{{ r.orden.cliente.razon_social }} — {{ r.destino.nombre_destino }}</td>
+          <td class="small">{% if r.firmado_supervisor %}<span class="text-success"><i class="bi bi-check-circle-fill"></i> {{ r.firmado_supervisor.username }}</span>{% else %}<span class="text-muted">Pendiente</span>{% endif %}</td>
+          <td class="small">{{ r.recibido_por_nombre|default:"Pendiente" }}</td>
+          <td>
+            <span class="badge {% if r.estado == 'DESPACHO_PARCIAL' %}bg-warning text-dark{% elif r.estado == 'ENTREGADA_CONFORME' %}bg-success{% elif r.estado == 'ANULADA' %}bg-danger{% else %}bg-primary{% endif %}">
+              {{ r.get_estado_display }}
+            </span>
+          </td>
+          <td class="text-end"><a href="{% url 'core:remision_detail' r.pk %}" class="btn btn-outline-primary btn-sm">Gestionar</a></td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="8" class="text-center text-muted py-4">Sin remisiones registradas.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

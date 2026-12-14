@@ -1,0 +1,90 @@
+{% extends "base.html" %}
+{% block title %}Reclamos de No Calidad y Reprocesos — ERP / MES{% endblock %}
+{% block content %}
+<h4 class="mb-3">Reclamos de No Calidad y Control de Reprocesos</h4>
+<div class="row g-4">
+  <div class="col-lg-{% if puede_registrar %}8{% else %}12{% endif %}">
+    <div class="card shadow-sm border-0">
+      <div class="table-responsive">
+        <table class="table table-sm table-hover align-middle mb-0">
+          <thead class="table-light">
+            <tr><th>OP / Pieza</th><th>Defecto</th>{% if ver_costos %}<th class="text-end">MO Repr.</th><th class="text-end">MP Extra</th><th class="text-end">Total</th>{% endif %}<th>Estado</th></tr>
+          </thead>
+          <tbody>
+            {% for r in reclamos %}
+            <tr>
+              <td class="small">
+                <a href="{% url 'core:orden_detail' r.orden.pk %}" class="fw-semibold text-decoration-none">{{ r.orden.codigo_op }}</a><br>
+                <span class="text-muted">{{ r.pieza.codigo_nuevo|default:"General" }}</span>
+              </td>
+              <td class="small">
+                {{ r.descripcion_defecto }}
+                {% if r.movimiento_material_extra %}
+                  <div class="text-success small">Nota descuento MP: <strong>{{ r.movimiento_material_extra.numero_documento }}</strong> (Autorizó: {{ r.autorizado_material_por.username }})</div>
+                {% elif puede_autorizar_mp and r.estado != 'CERRADO' %}
+                  <details class="mt-1">
+                    <summary class="text-primary" style="cursor:pointer;">Autorizar material adicional y descontar Kardex</summary>
+                    <form method="post" action="{% url 'core:reclamo_autorizar_material' r.pk %}" class="border rounded p-2 mt-1 bg-light">
+                      {% csrf_token %}
+                      {% for f in auth_mp_form %}
+                      <div class="mb-1">
+                        <label class="form-label small mb-0">{{ f.label }}</label>
+                        {{ f }}
+                      </div>
+                      {% endfor %}
+                      <button type="submit" class="btn btn-danger btn-sm w-100 mt-1">Autorizar y Descontar Stock</button>
+                    </form>
+                  </details>
+                {% endif %}
+              </td>
+              {% if ver_costos %}
+              <td class="text-end">${{ r.costo_mano_obra_reproceso|floatformat:0 }}</td>
+              <td class="text-end">${{ r.costo_material_adicional|floatformat:0 }}</td>
+              <td class="text-end fw-bold text-danger">${{ r.costo_total_reproceso|floatformat:0 }}</td>
+              {% endif %}
+              <td>
+                <span class="badge {% if r.estado == 'CERRADO' %}bg-success{% elif r.estado == 'EN_REPROCESO' %}bg-warning text-dark{% else %}bg-danger{% endif %}">{{ r.get_estado_display }}</span>
+                {% if ver_costos %}
+                <form method="post" action="{% url 'core:reclamo_cambiar_estado' r.pk %}" class="d-flex gap-1 mt-1 m-0">
+                  {% csrf_token %}
+                  <select name="estado" class="form-select form-select-sm">
+                    <option value="ABIERTO" {% if r.estado == 'ABIERTO' %}selected{% endif %}>Abierto</option>
+                    <option value="EN_REPROCESO" {% if r.estado == 'EN_REPROCESO' %}selected{% endif %}>En Reproceso</option>
+                    <option value="CERRADO" {% if r.estado == 'CERRADO' %}selected{% endif %}>Cerrado</option>
+                  </select>
+                  <button class="btn btn-outline-secondary btn-sm">OK</button>
+                </form>
+                {% endif %}
+              </td>
+            </tr>
+            {% empty %}
+            <tr><td colspan="6" class="text-center text-muted py-4">Sin reclamos de no calidad registrados.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+  {% if puede_registrar %}
+  <div class="col-lg-4">
+    <div class="card shadow-sm border-0">
+      <div class="card-header bg-white fw-semibold">Registrar Reclamo de No Calidad</div>
+      <div class="card-body">
+        <p class="small text-muted">El costo de reproceso se suma automáticamente a la orden. Si se requiere material extra de almacén, Gerencia/Admin lo autoriza en la fila del reclamo.</p>
+        <form method="post" novalidate>
+          {% csrf_token %}
+          {% for field in form %}
+          <div class="mb-2">
+            <label class="form-label small fw-semibold" for="{{ field.id_for_label }}">{{ field.label }}</label>
+            {{ field }}
+            {% for err in field.errors %}<div class="text-danger small">{{ err }}</div>{% endfor %}
+          </div>
+          {% endfor %}
+          <button type="submit" class="btn btn-danger btn-sm w-100 mt-2">Registrar Reclamo</button>
+        </form>
+      </div>
+    </div>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

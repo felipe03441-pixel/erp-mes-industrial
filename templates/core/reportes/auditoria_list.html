@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}Bitácora de Auditoría — ERP / MES{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <div>
+    <h4 class="mb-0">Bitácora Inmutable de Auditoría (AuditLog)</h4>
+    <small class="text-muted">Trazabilidad completa de operaciones por usuario, módulo y entidad (últimos 200 registros).</small>
+  </div>
+</div>
+<form method="get" class="row g-2 mb-3">
+  <div class="col-md-3">
+    <select name="modulo" class="form-select form-select-sm">
+      <option value="">Todos los módulos</option>
+      {% for m in modulos %}<option value="{{ m }}" {% if modulo_sel == m %}selected{% endif %}>{{ m }}</option>{% endfor %}
+    </select>
+  </div>
+  <div class="col-auto"><button class="btn btn-outline-secondary btn-sm">Filtrar</button></div>
+</form>
+<div class="card shadow-sm border-0">
+  <div class="table-responsive">
+    <table class="table table-sm table-hover align-middle mb-0 small">
+      <thead class="table-light"><tr><th>Fecha / Hora</th><th>Usuario</th><th>Módulo</th><th>Acción</th><th>Entidad</th><th>ID</th><th>Detalle</th></tr></thead>
+      <tbody>
+        {% for log in logs %}
+        <tr>
+          <td class="text-nowrap">{{ log.fecha_hora|date:"Y-m-d H:i:s" }}</td>
+          <td class="fw-semibold">{{ log.usuario.username|default:"Sistema" }}</td>
+          <td><span class="badge bg-secondary">{{ log.modulo }}</span></td>
+          <td><code>{{ log.accion }}</code></td>
+          <td>{{ log.entidad }}</td>
+          <td>#{{ log.objeto_id }}</td>
+          <td class="text-muted">{{ log.detalle }}</td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="7" class="text-center text-muted py-4">Sin registros de auditoría.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

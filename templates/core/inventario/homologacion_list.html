@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block title %}Homologación de Códigos — ERP / MES{% endblock %}
+{% block content %}
+<h4 class="mb-3">Homologación de Códigos Antiguos → Códigos Nuevos</h4>
+<div class="row g-4">
+  <div class="col-lg-8">
+    <form method="get" class="row g-2 mb-3">
+      <div class="col-md-6"><input type="text" name="q" value="{{ q }}" class="form-control form-control-sm" placeholder="Buscar código antiguo o nuevo..."></div>
+      <div class="col-auto"><button class="btn btn-outline-secondary btn-sm">Buscar</button></div>
+    </form>
+    <div class="card shadow-sm border-0">
+      <div class="table-responsive">
+        <table class="table table-hover align-middle mb-0">
+          <thead class="table-light"><tr><th>Código Antiguo</th><th>Código Nuevo</th><th>Descripción</th><th>Documento Origen</th></tr></thead>
+          <tbody>
+            {% for h in homologaciones %}
+            <tr>
+              <td><span class="badge bg-warning text-dark">{{ h.codigo_antiguo }}</span></td>
+              <td class="fw-semibold">{{ h.material.codigo_nuevo }}</td>
+              <td>{{ h.material.descripcion }}</td>
+              <td class="text-muted small">{{ h.origen_documento|default:"-" }}</td>
+            </tr>
+            {% empty %}
+            <tr><td colspan="4" class="text-center text-muted py-4">Sin códigos homologados registrados.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+  {% if puede_editar %}
+  <div class="col-lg-4">
+    <div class="card shadow-sm border-0">
+      <div class="card-header bg-white fw-semibold">Vincular Código Antiguo</div>
+      <div class="card-body">
+        <form method="post" novalidate>
+          {% csrf_token %}
+          {% for field in form %}
+          <div class="mb-3">
+            <label class="form-label small fw-semibold" for="{{ field.id_for_label }}">{{ field.label }}</label>
+            {{ field }}
+            {% for err in field.errors %}<div class="text-danger small">{{ err }}</div>{% endfor %}
+          </div>
+          {% endfor %}
+          <button type="submit" class="btn btn-primary btn-sm w-100">Guardar Homologación</button>
+        </form>
+      </div>
+    </div>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

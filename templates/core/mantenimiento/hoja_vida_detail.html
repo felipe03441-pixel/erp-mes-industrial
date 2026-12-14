@@ -1,0 +1,107 @@
+{% extends "base.html" %}
+{% block title %}Hoja de Vida {{ maquina.codigo_maquina }} — ERP / MES{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <div>
+    <h4 class="mb-0">
+      Hoja de Vida — {{ maquina.codigo_maquina }} ({{ maquina.nombre }})
+      <span class="badge {% if maquina.estado_operativo == 'OPERATIVA' %}bg-success{% elif maquina.estado_operativo == 'EN_MANTENIMIENTO' %}bg-warning text-dark{% else %}bg-secondary{% endif %} fs-6 ms-2">
+        {{ maquina.get_estado_operativo_display }}
+      </span>
+    </h4>
+    <small class="text-muted">Área: {{ maquina.area_proceso }} · Marca/Modelo: {{ maquina.marca_modelo|default:"-" }} · Serie: {{ maquina.numero_serie|default:"-" }} · Adquisición: {{ maquina.fecha_adquisicion|default:"-" }}</small>
+  </div>
+  <div class="d-flex gap-2">
+    {% if puede_editar %}
+      <a href="{% url 'core:mantenimiento_create' %}?maquina={{ maquina.pk }}" class="btn btn-primary btn-sm">+ Nueva OT para esta Máquina</a>
+    {% endif %}
+    <a href="{% url 'core:hoja_vida_list' %}" class="btn btn-outline-secondary btn-sm">← Volver</a>
+  </div>
+</div>
+
+<div class="row g-3 mb-4">
+  <div class="col-md-3"><div class="card shadow-sm border-0"><div class="card-body">
+    <div class="text-muted small">Intervenciones (Prev. / Corr.)</div>
+    <div class="fs-4 fw-bold">{{ total_intervenciones }} <small class="fs-6 text-muted">({{ total_preventivos }}P / {{ total_correctivos }}C)</small></div>
+  </div></div></div>
+  <div class="col-md-3"><div class="card shadow-sm border-0"><div class="card-body">
+    <div class="text-muted small">Costo Acumulado Mantenimiento</div>
+    <div class="fs-4 fw-bold text-primary">${{ costo_acumulado|floatformat:0 }}</div>
+  </div></div></div>
+  <div class="col-md-3"><div class="card shadow-sm border-0"><div class="card-body">
+    <div class="text-muted small">Horas Parada / Horas Producción</div>
+    <div class="fs-4 fw-bold text-danger">{{ horas_parada_acumuladas|floatformat:1 }} h <small class="fs-6 text-success">/ {{ horas_produccion_acumuladas|floatformat:1 }} h</small></div>
+  </div></div></div>
+  <div class="col-md-3"><div class="card shadow-sm border-0"><div class="card-body">
+    <div class="text-muted small">Próximo Preventivo / Vencidos</div>
+    <div class="fs-5 fw-bold">{{ proxima_programada|default:"Sin programar" }}</div>
+    {% if vencidas > 0 %}<span class="badge bg-danger">{{ vencidas }} vencido(s)</span>{% endif %}
+  </div></div></div>
+</div>
+
+<div class="card shadow-sm border-0 mb-4">
+  <div class="card-header bg-white fw-semibold">Historial Cronológico de Intervenciones</div>
+  <div class="table-responsive">
+    <table class="table table-sm table-hover align-middle mb-0">
+      <thead class="table-light">
+        <tr><th>OT</th><th>Tipo</th><th>Programada</th><th>Ejecución</th><th>Trabajos y Repuestos</th><th>Responsable</th><th class="text-end">Parada</th><th class="text-end">Costo</th><th>Estado</th>{% if puede_editar %}<th class="text-end">Acción</th>{% endif %}</tr>
+      </thead>
+      <tbody>
+        {% for ot in historial %}
+        <tr>
+          <td class="fw-semibold">{{ ot.codigo_ot }}</td>
+          <td><span class="badge {% if ot.tipo == 'CORRECTIVO' %}bg-danger{% else %}bg-info text-dark{% endif %}">{{ ot.get_tipo_display }}</span></td>
+          <td class="small">{{ ot.fecha_programada }}</td>
+          <td class="small">{{ ot.fecha_ejecucion|default:"-" }}</td>
+          <td class="small">
+            <div>{{ ot.descripcion_trabajos }}</div>
+            {% if ot.repuestos_utilizados %}<div class="text-muted">Repuestos: {{ ot.repuestos_utilizados }}</div>{% endif %}
+          </td>
+          <td class="small">{{ ot.responsable_tecnico }}</td>
+          <td class="text-end">{{ ot.horas_parada }} h</td>
+          <td class="text-end fw-semibold">${{ ot.costo_intervencion|floatformat:0 }}</td>
+          <td><span class="badge {% if ot.estado == 'COMPLETADO' %}bg-success{% elif ot.estado == 'EN_EJECUCION' %}bg-warning text-dark{% elif ot.estado == 'CANCELADO' %}bg-secondary{% else %}bg-primary{% endif %}">{{ ot.get_estado_display }}</span></td>
+          {% if puede_editar %}
+          <td class="text-end">
+            <form method="post" action="{% url 'core:mantenimiento_cambiar_estado' ot.pk %}" class="d-flex justify-content-end gap-1 m-0">
+              {% csrf_token %}
+              <input type="hidden" name="next" value="{% url 'core:hoja_vida_detail' maquina.pk %}">
+              <select name="estado" class="form-select form-select-sm" style="min-width:110px;">
+                {% for val, lbl in estados_ot %}<option value="{{ val }}" {% if ot.estado == val %}selected{% endif %}>{{ lbl }}</option>{% endfor %}
+              </select>
+              <button class="btn btn-outline-primary btn-sm">OK</button>
+            </form>
+          </td>
+          {% endif %}
+        </tr>
+        {% empty %}
+        <tr><td colspan="10" class="text-center text-muted py-4">Sin intervenciones registradas para esta máquina.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="card shadow-sm border-0">
+  <div class="card-header bg-white fw-semibold">Últimas Asignaciones de Producción en esta Máquina</div>
+  <div class="table-responsive">
+    <table class="table table-sm mb-0 small">
+      <thead class="table-light"><tr><th>Fecha</th><th>Orden OP</th><th>Operario</th><th>Actividad</th><th class="text-end">Horas</th><th>Estado</th></tr></thead>
+      <tbody>
+        {% for a in ultimas_asignaciones %}
+        <tr>
+          <td>{{ a.fecha_trabajo }}</td>
+          <td><a href="{% url 'core:orden_detail' a.orden.pk %}">{{ a.orden.codigo_op }}</a></td>
+          <td>{{ a.operario.nombre_completo }}</td>
+          <td>{{ a.actividad }}</td>
+          <td class="text-end">{{ a.horas_invertidas }} h</td>
+          <td>{{ a.get_estado_tarea_display }}</td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="6" class="text-center text-muted py-3">Sin asignaciones de producción recientes.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

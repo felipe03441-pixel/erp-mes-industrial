@@ -1,0 +1,91 @@
+{% extends "base.html" %}
+{% block title %}Custodia de Herramientas — ERP / MES{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <div>
+    <h4 class="mb-0">Custodia de Herramientas Retornables</h4>
+    <small class="text-muted">Separada 100 % del Kardex de consumo. Bajas y extravíos requieren autorización de Gerencia o Administrador.</small>
+  </div>
+  {% if puede_crear %}
+    <a href="{% url 'core:herramienta_create' %}" class="btn btn-primary btn-sm">+ Nueva Herramienta</a>
+  {% endif %}
+</div>
+<div class="row g-4">
+  <div class="col-lg-8">
+    <form method="get" class="row g-2 mb-3">
+      <div class="col-md-4">
+        <select name="estado" class="form-select form-select-sm">
+          <option value="">Todos los estados</option>
+          {% for val, lbl in estados %}<option value="{{ val }}" {% if estado_sel == val %}selected{% endif %}>{{ lbl }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-auto"><button class="btn btn-outline-secondary btn-sm">Filtrar</button></div>
+    </form>
+    <div class="card shadow-sm border-0 mb-4">
+      <div class="table-responsive">
+        <table class="table table-sm table-hover align-middle mb-0">
+          <thead class="table-light"><tr><th>Código</th><th>Descripción</th><th>Estado</th><th>Custodio Actual</th><th class="text-end">Valor Reposición</th></tr></thead>
+          <tbody>
+            {% for h in herramientas %}
+            <tr>
+              <td class="fw-semibold">{{ h.codigo_activo }}</td>
+              <td>{{ h.descripcion }}{% if h.motivo_baja_o_extravio %}<div class="small text-danger">{{ h.motivo_baja_o_extravio }}</div>{% endif %}</td>
+              <td><span class="badge {% if h.estado == 'DISPONIBLE' %}bg-success{% elif h.estado == 'EN_POSESION_CONTRATISTA' %}bg-info text-dark{% elif h.estado == 'EXTRAVIADA' or h.estado == 'DADA_DE_BAJA' %}bg-danger{% else %}bg-warning text-dark{% endif %}">{{ h.get_estado_display }}</span></td>
+              <td class="small">
+                {% if h.operario_custodio %}{{ h.operario_custodio.nombre_completo }}
+                {% elif h.contratista_custodio %}{{ h.contratista_custodio.nombre_razon_social }}
+                {% else %}-{% endif %}
+              </td>
+              <td class="text-end">${{ h.valor_reposicion|floatformat:0 }}</td>
+            </tr>
+            {% empty %}
+            <tr><td colspan="5" class="text-center text-muted py-4">Sin herramientas registradas.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card shadow-sm border-0">
+      <div class="card-header bg-white fw-semibold">Bitácora Reciente de Movimientos de Custodia</div>
+      <div class="table-responsive">
+        <table class="table table-sm mb-0 small">
+          <thead class="table-light"><tr><th>Fecha</th><th>Herramienta</th><th>Evento</th><th>Responsable</th><th>Observación</th></tr></thead>
+          <tbody>
+            {% for m in movimientos_recientes %}
+            <tr>
+              <td>{{ m.creado_en|date:"Y-m-d H:i" }}</td>
+              <td class="fw-semibold">{{ m.herramienta.codigo_activo }}</td>
+              <td>{{ m.get_tipo_evento_display }}</td>
+              <td>{{ m.responsable_nombre|default:"-" }}</td>
+              <td>{{ m.observacion|default:"-" }}</td>
+            </tr>
+            {% empty %}
+            <tr><td colspan="5" class="text-center text-muted py-3">Sin movimientos recientes.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+  {% if puede_mover %}
+  <div class="col-lg-4">
+    <div class="card shadow-sm border-0">
+      <div class="card-header bg-white fw-semibold">Registrar Movimiento / Baja / Extravío</div>
+      <div class="card-body">
+        <form method="post" action="{% url 'core:herramienta_movimiento' %}" novalidate>
+          {% csrf_token %}
+          {% for field in mov_form %}
+          <div class="mb-2">
+            <label class="form-label small fw-semibold" for="{{ field.id_for_label }}">{{ field.label }}</label>
+            {{ field }}
+          </div>
+          {% endfor %}
+          <button type="submit" class="btn btn-primary btn-sm w-100 mt-2">Aplicar Movimiento</button>
+        </form>
+      </div>
+    </div>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

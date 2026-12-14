@@ -1,0 +1,137 @@
+{% extends "base.html" %}
+{% block title %}Mantenimiento de Maquinaria — ERP / MES{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <div>
+    <h4 class="mb-0">Órdenes de Mantenimiento Preventivo y Correctivo</h4>
+    <small class="text-muted">Al pasar una OT a <code>EN_EJECUCION</code>, la máquina se bloquea automáticamente en <code>EN_MANTENIMIENTO</code> para producción.</small>
+  </div>
+  <div class="d-flex gap-2">
+    <a href="{% url 'core:hoja_vida_list' %}" class="btn btn-outline-info btn-sm"><i class="bi bi-file-earmark-medical me-1"></i>Hoja de Vida Parque</a>
+    {% if puede_editar %}
+      <a href="{% url 'core:mantenimiento_create' %}" class="btn btn-primary btn-sm"><i class="bi bi-plus-lg me-1"></i>Nueva OT Mantenimiento</a>
+    {% endif %}
+  </div>
+</div>
+
+<div class="row g-3 mb-4">
+  <div class="col-md-3">
+    <div class="card shadow-sm border-0 {% if alertas.vencidas %}border-start border-4 border-danger{% endif %}"><div class="card-body">
+      <div class="text-muted small">Mantenimientos Vencidos</div>
+      <div class="fs-3 fw-bold {% if alertas.vencidas %}text-danger{% else %}text-success{% endif %}">{{ alertas.vencidas|length }}</div>
+    </div></div>
+  </div>
+  <div class="col-md-3">
+    <div class="card shadow-sm border-0 {% if alertas.proximas %}border-start border-4 border-warning{% endif %}"><div class="card-body">
+      <div class="text-muted small">Próximos (7 días)</div>
+      <div class="fs-3 fw-bold text-warning">{{ alertas.proximas|length }}</div>
+    </div></div>
+  </div>
+  <div class="col-md-3">
+    <div class="card shadow-sm border-0"><div class="card-body">
+      <div class="text-muted small">En Ejecución (Parada Activa)</div>
+      <div class="fs-3 fw-bold text-primary">{{ alertas.en_ejecucion|length }}</div>
+    </div></div>
+  </div>
+  <div class="col-md-3">
+    <div class="card shadow-sm border-0"><div class="card-body">
+      <div class="text-muted small">Costo Acumulado / Parada</div>
+      <div class="fs-5 fw-bold">${{ costo_acumulado_parque|floatformat:0 }}</div>
+      <div class="small text-muted">{{ horas_parada_parque|floatformat:1 }} horas de parada</div>
+    </div></div>
+  </div>
+</div>
+
+{% if alertas.vencidas or alertas.proximas %}
+<div class="alert alert-warning py-2 small">
+  {% if alertas.vencidas %}
+    <div><strong>Vencidos:</strong> {% for v in alertas.vencidas %}<span class="badge bg-danger me-1">{{ v.codigo_ot }} ({{ v.maquina.codigo_maquina }} · {{ v.fecha_programada }})</span>{% endfor %}</div>
+  {% endif %}
+  {% if alertas.proximas %}
+    <div class="mt-1"><strong>Próximos 7 días:</strong> {% for p in alertas.proximas %}<span class="badge bg-warning text-dark border me-1">{{ p.codigo_ot }} ({{ p.maquina.codigo_maquina }} · {{ p.fecha_programada }})</span>{% endfor %}</div>
+  {% endif %}
+</div>
+{% endif %}
+
+<form method="get" class="row g-2 mb-3">
+  <div class="col-md-3">
+    <select name="maquina" class="form-select form-select-sm">
+      <option value="">Todas las máquinas</option>
+      {% for m in maquinas %}<option value="{{ m.pk }}" {% if maq_sel == m.pk|stringformat:"s" %}selected{% endif %}>{{ m.codigo_maquina }} - {{ m.nombre }}</option>{% endfor %}
+    </select>
+  </div>
+  <div class="col-md-2">
+    <select name="tipo" class="form-select form-select-sm">
+      <option value="">Todos los tipos</option>
+      {% for val, lbl in tipos %}<option value="{{ val }}" {% if tipo_sel == val %}selected{% endif %}>{{ lbl }}</option>{% endfor %}
+    </select>
+  </div>
+  <div class="col-md-2">
+    <select name="estado" class="form-select form-select-sm">
+      <option value="">Todos los estados</option>
+      {% for val, lbl in estados %}<option value="{{ val }}" {% if estado_sel == val %}selected{% endif %}>{{ lbl }}</option>{% endfor %}
+    </select>
+  </div>
+  <div class="col-auto"><button class="btn btn-outline-secondary btn-sm">Filtrar</button></div>
+</form>
+
+<div class="card shadow-sm border-0">
+  <div class="table-responsive">
+    <table class="table table-sm table-hover align-middle mb-0">
+      <thead class="table-light">
+        <tr>
+          <th>OT</th>
+          <th>Máquina</th>
+          <th>Tipo</th>
+          <th>Programada / Ejec.</th>
+          <th>Descripción y Responsable</th>
+          <th class="text-end">Parada</th>
+          <th class="text-end">Costo</th>
+          <th>Estado</th>
+          {% if puede_editar %}<th class="text-end">Gestión</th>{% endif %}
+        </tr>
+      </thead>
+      <tbody>
+        {% for ot in ordenes %}
+        <tr class="{% if ot.estado == 'PROGRAMADO' and ot.fecha_programada < alertas.hoy %}table-danger{% elif ot.estado == 'EN_EJECUCION' %}table-warning{% endif %}">
+          <td class="fw-semibold">{{ ot.codigo_ot }}</td>
+          <td>
+            <a href="{% url 'core:hoja_vida_detail' ot.maquina.pk %}" class="fw-semibold text-decoration-none">{{ ot.maquina.codigo_maquina }}</a>
+            <div class="small text-muted">{{ ot.maquina.nombre }}</div>
+          </td>
+          <td><span class="badge {% if ot.tipo == 'CORRECTIVO' %}bg-danger{% else %}bg-info text-dark{% endif %}">{{ ot.get_tipo_display }}</span></td>
+          <td class="small">{{ ot.fecha_programada }}<br><span class="text-muted">{{ ot.fecha_ejecucion|default:"-" }}</span></td>
+          <td class="small">
+            <div>{{ ot.descripcion_trabajos|truncatechars:75 }}</div>
+            <div class="text-muted">Resp.: {{ ot.responsable_tecnico }}</div>
+          </td>
+          <td class="text-end">{{ ot.horas_parada }} h</td>
+          <td class="text-end fw-semibold">${{ ot.costo_intervencion|floatformat:0 }}</td>
+          <td>
+            <span class="badge {% if ot.estado == 'COMPLETADO' %}bg-success{% elif ot.estado == 'EN_EJECUCION' %}bg-warning text-dark{% elif ot.estado == 'CANCELADO' %}bg-secondary{% else %}bg-primary{% endif %}">
+              {{ ot.get_estado_display }}
+            </span>
+          </td>
+          {% if puede_editar %}
+          <td class="text-end">
+            <div class="d-flex justify-content-end gap-1">
+              <form method="post" action="{% url 'core:mantenimiento_cambiar_estado' ot.pk %}" class="d-flex gap-1 m-0">
+                {% csrf_token %}
+                <select name="estado" class="form-select form-select-sm" style="min-width:115px;">
+                  {% for val, lbl in estados %}<option value="{{ val }}" {% if ot.estado == val %}selected{% endif %}>{{ lbl }}</option>{% endfor %}
+                </select>
+                <button class="btn btn-outline-primary btn-sm">OK</button>
+              </form>
+              <a href="{% url 'core:mantenimiento_update' ot.pk %}" class="btn btn-outline-secondary btn-sm">Editar</a>
+            </div>
+          </td>
+          {% endif %}
+        </tr>
+        {% empty %}
+        <tr><td colspan="9" class="text-center text-muted py-4">Sin órdenes de mantenimiento registradas.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

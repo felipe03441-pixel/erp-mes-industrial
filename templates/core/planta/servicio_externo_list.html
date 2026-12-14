@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block title %}Procesos Externos (Terceros) — ERP / MES{% endblock %}
+{% block content %}
+<h4 class="mb-3">Envíos a Procesos Externos (Zincado, Galvanizado y Temple)</h4>
+<div class="row g-4">
+  <div class="col-lg-{% if puede_editar %}8{% else %}12{% endif %}">
+    <div class="card shadow-sm border-0">
+      <div class="table-responsive">
+        <table class="table table-sm table-hover align-middle mb-0">
+          <thead class="table-light"><tr><th>Remisión Tercero</th><th>OP</th><th>Proveedor</th><th>Proceso</th><th class="text-end">Peso (kg)</th>{% if ver_costos %}<th class="text-end">Costo</th>{% endif %}<th>Estado</th>{% if puede_editar %}<th class="text-end">Acción</th>{% endif %}</tr></thead>
+          <tbody>
+            {% for s in servicios %}
+            <tr>
+              <td class="fw-semibold">{{ s.numero_remision_tercero }}</td>
+              <td><a href="{% url 'core:orden_detail' s.orden.pk %}">{{ s.orden.codigo_op }}</a></td>
+              <td class="small">{{ s.proveedor_servicio }}</td>
+              <td>{{ s.get_tipo_proceso_display }}</td>
+              <td class="text-end">{{ s.peso_total_kg }}</td>
+              {% if ver_costos %}<td class="text-end fw-semibold">${{ s.costo_total|floatformat:0 }}</td>{% endif %}
+              <td><span class="badge {% if s.estado == 'REINGRESADO' %}bg-success{% else %}bg-warning text-dark{% endif %}">{{ s.get_estado_display }}</span></td>
+              {% if puede_editar %}
+              <td class="text-end">
+                {% if s.estado != 'REINGRESADO' %}
+                <form method="post" action="{% url 'core:servicio_externo_reingreso' s.pk %}" class="m-0">
+                  {% csrf_token %}
+                  <button class="btn btn-outline-success btn-sm">Marcar Reingreso</button>
+                </form>
+                {% else %}<span class="text-muted small">{{ s.fecha_retorno }}</span>{% endif %}
+              </td>
+              {% endif %}
+            </tr>
+            {% empty %}
+            <tr><td colspan="8" class="text-center text-muted py-4">Sin envíos a terceros registrados.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+  {% if puede_editar %}
+  <div class="col-lg-4">
+    <div class="card shadow-sm border-0">
+      <div class="card-header bg-white fw-semibold">Registrar Envío a Tercero</div>
+      <div class="card-body">
+        <form method="post" novalidate>
+          {% csrf_token %}
+          {% for field in form %}
+          <div class="mb-2">
+            <label class="form-label small fw-semibold" for="{{ field.id_for_label }}">{{ field.label }}</label>
+            {{ field }}
+            {% for err in field.errors %}<div class="text-danger small">{{ err }}</div>{% endfor %}
+          </div>
+          {% endfor %}
+          <button type="submit" class="btn btn-primary btn-sm w-100 mt-2">Guardar Servicio Externo</button>
+        </form>
+      </div>
+    </div>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% block title %}{{ titulo }} — ERP / MES{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <h4 class="mb-0">{{ titulo }}</h4>
+  <a href="{{ url_volver }}" class="btn btn-outline-secondary btn-sm">← Volver</a>
+</div>
+
+<form method="post" novalidate>
+  {% csrf_token %}
+  <div class="card shadow-sm border-0 mb-4">
+    <div class="card-header bg-white fw-semibold">1. Datos del Viaje</div>
+    <div class="card-body">
+      {% if viaje_form.non_field_errors %}<div class="alert alert-danger">{{ viaje_form.non_field_errors }}</div>{% endif %}
+      <div class="row g-3">
+        {% for field in viaje_form %}
+        <div class="col-md-4">
+          {% if field.field.widget.input_type == 'checkbox' %}
+            <div class="form-check mt-4">
+              {{ field }}
+              <label class="form-check-label small" for="{{ field.id_for_label }}">{{ field.label }}</label>
+            </div>
+          {% else %}
+            <label class="form-label small fw-semibold" for="{{ field.id_for_label }}">{{ field.label }}</label>
+            {{ field }}
+          {% endif %}
+          {% if field.help_text %}<div class="form-text">{{ field.help_text }}</div>{% endif %}
+          {% for err in field.errors %}<div class="text-danger small">{{ err }}</div>{% endfor %}
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+
+  <div class="card shadow-sm border-0 mb-4">
+    <div class="card-header bg-white fw-semibold">2. Prorrateo entre Órdenes de la Ruta</div>
+    <div class="card-body">
+      <p class="small text-muted">
+        Si eliges <strong>Prorrateo Manual en Porcentaje</strong>, los porcentajes deben sumar exactamente <strong>100.00 %</strong>.<br>
+        Si eliges <strong>Prorrateo Manual en Pesos</strong>, los montos deben sumar exactamente el <strong>Valor Total del Viaje</strong>.
+      </p>
+      {{ formset.management_form }}
+      {% if formset.non_form_errors %}<div class="alert alert-danger">{{ formset.non_form_errors }}</div>{% endif %}
+      <div class="table-responsive">
+        <table class="table table-sm align-middle">
+          <thead class="table-light">
+            <tr><th>Orden de Producción</th><th>Destino (opcional)</th><th>% Asignado</th><th>Monto (COP)</th><th>Quitar</th></tr>
+          </thead>
+          <tbody>
+            {% for f in formset %}
+            <tr>
+              <td>{{ f.orden }}{% for e in f.orden.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}</td>
+              <td>{{ f.destino }}</td>
+              <td style="width:140px;">{{ f.porcentaje_asignado }}</td>
+              <td style="width:170px;">{{ f.monto_asignado }}</td>
+              <td class="text-center">{{ f.DELETE }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <div class="d-flex gap-2">
+    <button type="submit" class="btn btn-primary">Guardar Viaje y Recalcular Costos</button>
+    <a href="{{ url_volver }}" class="btn btn-light border">Cancelar</a>
+  </div>
+</form>
+{% endblock %}

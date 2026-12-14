@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}Destinos y Predios — ERP / MES{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <h4 class="mb-0">Maestro Editable de Ubicaciones / Destinos</h4>
+  {% if puede_editar %}
+    <a href="{% url 'core:ubicacion_create' %}" class="btn btn-primary btn-sm"><i class="bi bi-plus-lg me-1"></i>Nuevo Destino</a>
+  {% endif %}
+</div>
+<div class="card shadow-sm border-0">
+  <div class="table-responsive">
+    <table class="table table-hover align-middle mb-0">
+      <thead class="table-light">
+        <tr><th>Código</th><th>Cliente</th><th>Destino / Predio</th><th>Municipio</th><th>Departamento</th><th class="text-end">Distancia (km)</th><th>Estado</th>{% if puede_editar %}<th class="text-end">Acción</th>{% endif %}</tr>
+      </thead>
+      <tbody>
+        {% for u in ubicaciones %}
+        <tr>
+          <td class="fw-semibold">{{ u.codigo_ubicacion }}</td>
+          <td>{{ u.cliente.razon_social }}</td>
+          <td>{{ u.nombre_destino }}</td>
+          <td>{{ u.municipio }}</td>
+          <td>{{ u.departamento }}</td>
+          <td class="text-end">{{ u.distancia_planta_km }}</td>
+          <td>{% if u.activa %}<span class="badge bg-success">Activa</span>{% else %}<span class="badge bg-secondary">Inactiva</span>{% endif %}</td>
+          {% if puede_editar %}
+          <td class="text-end"><a href="{% url 'core:ubicacion_update' u.pk %}" class="btn btn-outline-secondary btn-sm">Editar</a></td>
+          {% endif %}
+        </tr>
+        {% empty %}
+        <tr><td colspan="8" class="text-center text-muted py-4">Sin ubicaciones registradas.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

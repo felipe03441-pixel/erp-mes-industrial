@@ -1,0 +1,142 @@
+{% extends "base.html" %}
+{% block title %}{{ remision.numero_remision }} — Remisión{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <div>
+    <h4 class="mb-0">
+      Remisión {{ remision.numero_remision }}
+      <span class="badge {% if remision.estado == 'DESPACHO_PARCIAL' %}bg-warning text-dark{% elif remision.estado == 'ENTREGADA_CONFORME' %}bg-success{% else %}bg-primary{% endif %} fs-6 ms-2">
+        {{ remision.get_estado_display }}
+      </span>
+    </h4>
+    <small class="text-muted">Orden: <a href="{% url 'core:orden_detail' remision.orden.pk %}">{{ remision.orden.codigo_op }}</a> · Cliente: {{ remision.orden.cliente.razon_social }} · Destino: {{ remision.destino }} · Fecha: {{ remision.fecha_despacho }}</small>
+  </div>
+  <a href="{% url 'core:remision_list' %}" class="btn btn-outline-secondary btn-sm">← Volver</a>
+</div>
+
+<div class="row g-4">
+  <div class="col-lg-7">
+    <div class="card shadow-sm border-0 mb-4">
+      <div class="card-header bg-white fw-semibold d-flex justify-content-between align-items-center">
+        <span>Ítems de la Remisión</span>
+        {% if puede_firmar_salida and remision.estado != 'ENTREGADA_CONFORME' and remision.estado != 'ANULADA' %}
+        <form method="post" action="{% url 'core:remision_firmar_salida' remision.pk %}" class="m-0">
+          {% csrf_token %}
+          <button type="submit" class="btn btn-success btn-sm">
+            <i class="bi bi-pen me-1"></i>Firmar Salida (Supervisor) y Descontar Kardex
+          </button>
+        </form>
+        {% endif %}
+      </div>
+      <div class="table-responsive">
+        <table class="table table-sm table-hover align-middle mb-0">
+          <thead class="table-light">
+            <tr><th>Código</th><th>Descripción</th><th class="text-end">Solicitada</th><th class="text-end">Despachada</th><th>Observación</th></tr>
+          </thead>
+          <tbody>
+            {% for d in detalles %}
+            <tr class="{% if d.cantidad_despachada < d.cantidad_solicitada %}table-warning{% endif %}">
+              <td class="fw-semibold">{{ d.material.codigo_nuevo }}</td>
+              <td>{{ d.material.descripcion }}</td>
+              <td class="text-end">{{ d.cantidad_solicitada }}</td>
+              <td class="text-end fw-bold">{{ d.cantidad_despachada }}</td>
+              <td class="small">{{ d.observacion_linea|default:"-" }}</td>
+            </tr>
+            {% empty %}
+            <tr><td colspan="5" class="text-center text-muted py-3">Sin ítems cargados aún.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card shadow-sm border-0 mb-4">
+      <div class="card-header bg-white fw-semibold">Novedades y Faltantes Asociados</div>
+      <div class="table-responsive">
+        <table class="table table-sm align-middle mb-0">
+          <thead class="table-light"><tr><th>Material</th><th>Tipo</th><th class="text-end">Cant.</th><th>Prioridad</th><th>Estado</th></tr></thead>
+          <tbody>
+            {% for n in novedades %}
+            <tr>
+              <td class="fw-semibold">{{ n.material.codigo_nuevo }}</td>
+              <td class="small">{{ n.get_tipo_novedad_display }}</td>
+              <td class="text-end">{{ n.cantidad_afectada }}</td>
+              <td><span class="badge {% if n.prioridad == 'ALTA' %}bg-danger{% else %}bg-warning text-dark{% endif %}">{{ n.prioridad }}</span></td>
+              <td><span class="badge {% if n.estado == 'RESUELTA' %}bg-success{% else %}bg-secondary{% endif %}">{{ n.get_estado_display }}</span></td>
+            </tr>
+            {% empty %}
+            <tr><td colspan="5" class="text-center text-muted py-3">Sin novedades en esta remisión.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    {% if traslados %}
+    <div class="card shadow-sm border-0">
+      <div class="card-header bg-white fw-semibold">Traslados Generados desde esta Remisión</div>
+      <ul class="list-group list-group-flush small">
+        {% for tr in traslados %}
+        <li class="list-group-item d-flex justify-content-between">
+          <span>→ <strong>{{ tr.orden_destino.codigo_op }}</strong>: {{ tr.descripcion }} ({{ tr.cantidad }} und)</span>
+          {% if not es_almacen %}<span class="fw-semibold">${{ tr.costo_total|floatformat:0 }}</span>{% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+    </div>
+    {% endif %}
+  </div>
+
+  <div class="col-lg-5">
+    {% if puede_editar_lineas and remision.estado != 'ENTREGADA_CONFORME' and remision.estado != 'ANULADA' %}
+    <div class="card shadow-sm border-0 mb-4">
+      <div class="card-header bg-white fw-semibold">Agregar / Actualizar Ítem en Remisión</div>
+      <div class="card-body">
+        <form method="post" novalidate>
+          {% csrf_token %}
+          {% for field in detalle_form %}
+          <div class="mb-2">
+            <label class="form-label small fw-semibold" for="{{ field.id_for_label }}">{{ field.label }}</label>
+            {{ field }}
+            {% for err in field.errors %}<div class="text-danger small">{{ err }}</div>{% endfor %}
+          </div>
+          {% endfor %}
+          <button type="submit" class="btn btn-primary btn-sm w-100 mt-2">Guardar Ítem</button>
+        </form>
+      </div>
+    </div>
+
+    <div class="card shadow-sm border-0">
+      <div class="card-header bg-white fw-semibold">Doble Firma — Confirmación de Entrega en Campo</div>
+      <div class="card-body">
+        <p class="small text-muted mb-2">
+          Firma salida supervisor:
+          {% if remision.firmado_supervisor %}
+            <strong class="text-success">{{ remision.firmado_supervisor.username }}</strong> ({{ remision.fecha_firma_supervisor|date:"Y-m-d H:i" }})
+          {% else %}
+            <span class="text-danger">Pendiente</span>
+          {% endif %}
+        </p>
+        <form method="post" action="{% url 'core:remision_confirmar_campo' remision.pk %}" novalidate>
+          {% csrf_token %}
+          {% for field in campo_form %}
+          <div class="mb-2">
+            {% if field.field.widget.input_type == 'checkbox' %}
+              <div class="form-check">
+                {{ field }}
+                <label class="form-check-label small" for="{{ field.id_for_label }}">{{ field.label }}</label>
+              </div>
+            {% else %}
+              <label class="form-label small fw-semibold" for="{{ field.id_for_label }}">{{ field.label }}</label>
+              {{ field }}
+            {% endif %}
+          </div>
+          {% endfor %}
+          <button type="submit" class="btn btn-outline-success btn-sm w-100 mt-2">Registrar Recepción en Campo</button>
+        </form>
+      </div>
+    </div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

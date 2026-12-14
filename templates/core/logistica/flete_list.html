@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}Fletes Compartidos — ERP / MES{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <div>
+    <h4 class="mb-0">Viajes y Fletes Compartidos (Prorrateo Manual)</h4>
+    <small class="text-muted">Prorrateo auditable en pesos o porcentaje entre órdenes de una misma ruta.</small>
+  </div>
+  <a href="{% url 'core:flete_create' %}" class="btn btn-primary btn-sm"><i class="bi bi-plus-lg me-1"></i>Nuevo Viaje / Prorrateo</a>
+</div>
+<div class="card shadow-sm border-0">
+  <div class="table-responsive">
+    <table class="table table-hover align-middle mb-0">
+      <thead class="table-light">
+        <tr><th>Fecha</th><th>Ruta / Transportista</th><th class="text-end">Valor Viaje</th><th>Modo</th><th>Distribución por Orden</th><th>Tipo</th><th class="text-end">Acción</th></tr>
+      </thead>
+      <tbody>
+        {% for v in viajes %}
+        <tr>
+          <td>{{ v.fecha_viaje }}</td>
+          <td>
+            <div class="fw-semibold">{{ v.ruta_descripcion }}</div>
+            <div class="small text-muted">{{ v.transportista_nombre }}{% if v.incluye_ayudante %} · Con ayudante{% endif %}</div>
+          </td>
+          <td class="text-end fw-bold">${{ v.valor_total_viaje|floatformat:0 }}</td>
+          <td class="small">{{ v.get_tipo_prorrateo_display }}</td>
+          <td class="small">
+            {% for p in v.prorrateos.all %}
+              <div><strong>{{ p.orden.codigo_op }}</strong> ({{ p.destino.nombre_destino }}): ${{ p.monto_asignado|floatformat:0 }} ({{ p.porcentaje_asignado }}%)</div>
+            {% endfor %}
+          </td>
+          <td>
+            {% if v.es_urgencia_facturable_cliente %}
+              <span class="badge bg-info text-dark">Urgencia Facturable</span>
+            {% else %}
+              <span class="badge bg-secondary">Costo Interno OP</span>
+            {% endif %}
+          </td>
+          <td class="text-end"><a href="{% url 'core:flete_update' v.pk %}" class="btn btn-outline-primary btn-sm">Ajustar Prorrateo</a></td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="7" class="text-center text-muted py-4">Sin viajes de flete registrados.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}Clientes — ERP / MES{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <h4 class="mb-0">Maestro de Clientes</h4>
+  {% if puede_editar %}
+    <a href="{% url 'core:cliente_create' %}" class="btn btn-primary btn-sm"><i class="bi bi-plus-lg me-1"></i>Nuevo Cliente</a>
+  {% endif %}
+</div>
+<form method="get" class="row g-2 mb-3">
+  <div class="col-md-4"><input type="text" name="q" value="{{ q }}" class="form-control form-control-sm" placeholder="Buscar por código o razón social..."></div>
+  <div class="col-auto"><button class="btn btn-outline-secondary btn-sm">Filtrar</button></div>
+</form>
+<div class="card shadow-sm border-0">
+  <div class="table-responsive">
+    <table class="table table-hover align-middle mb-0">
+      <thead class="table-light">
+        <tr><th>Código</th><th>Razón Social</th><th>ID Fiscal</th><th>Contacto</th><th>Correo</th><th>Estado</th>{% if puede_editar %}<th class="text-end">Acción</th>{% endif %}</tr>
+      </thead>
+      <tbody>
+        {% for c in clientes %}
+        <tr>
+          <td class="fw-semibold">{{ c.codigo }}</td>
+          <td>{{ c.razon_social }}</td>
+          <td>{{ c.identificacion_fiscal }}</td>
+          <td>{{ c.contacto_principal|default:"-" }}</td>
+          <td>{{ c.correo_contacto|default:"-" }}</td>
+          <td>{% if c.activo %}<span class="badge bg-success">Activo</span>{% else %}<span class="badge bg-secondary">Inactivo</span>{% endif %}</td>
+          {% if puede_editar %}
+          <td class="text-end"><a href="{% url 'core:cliente_update' c.pk %}" class="btn btn-outline-secondary btn-sm">Editar</a></td>
+          {% endif %}
+        </tr>
+        {% empty %}
+        <tr><td colspan="7" class="text-center text-muted py-4">Sin clientes registrados.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

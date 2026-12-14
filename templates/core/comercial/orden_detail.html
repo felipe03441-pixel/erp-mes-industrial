@@ -1,0 +1,205 @@
+{% extends "base.html" %}
+{% block title %}{{ orden.codigo_op }} — Ficha de Orden{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <div>
+    <h4 class="mb-0">
+      {{ orden.codigo_op }} — {{ orden.cliente.razon_social }}
+      <span class="badge {% if orden.estado == 'DESPACHO_PARCIAL' %}bg-warning text-dark{% elif orden.estado == 'ENTREGADA' or orden.estado == 'CERRADA' %}bg-success{% else %}bg-primary{% endif %} fs-6 ms-2">
+        {{ orden.get_estado_display }}
+      </span>
+    </h4>
+    <small class="text-muted">Destino: {{ orden.destino }} · Cotización: {{ orden.cotizacion.codigo_cotizacion }} v{{ orden.cotizacion.version }} · Tope Flete: ${{ orden.cotizacion.tope_flete_ofertado|floatformat:0 }} · Entrega: {{ orden.fecha_compromiso_entrega }}</small>
+  </div>
+  <div class="d-flex gap-2">
+    {% if not es_almacen %}
+      <a href="{% url 'core:orden_ics' orden.pk %}" class="btn btn-outline-info btn-sm"><i class="bi bi-calendar-plus me-1"></i>Recordatorio (.ics)</a>
+    {% endif %}
+    {% if puede_editar_items %}
+      <a href="{% url 'core:orden_update' orden.pk %}" class="btn btn-outline-primary btn-sm">Editar OP</a>
+    {% endif %}
+    <a href="{% url 'core:orden_list' %}" class="btn btn-outline-secondary btn-sm">← Volver</a>
+  </div>
+</div>
+
+{% if not es_almacen and rentabilidad %}
+<div class="row g-3 mb-3">
+  {% if puede_ver_finanzas %}
+  <div class="col-md-3">
+    <div class="card shadow-sm border-0"><div class="card-body">
+      <div class="text-muted small">Venta Aprobada (sin IVA)</div>
+      <div class="fs-5 fw-bold">${{ orden.valor_venta_aprobado|floatformat:0 }}</div>
+    </div></div>
+  </div>
+  {% endif %}
+  <div class="col-md-3">
+    <div class="card shadow-sm border-0"><div class="card-body">
+      <div class="text-muted small">Costo Total Real</div>
+      <div class="fs-5 fw-bold">${{ rentabilidad.costo_total_real|floatformat:0 }}</div>
+      <div class="small text-muted">Piezas: ${{ rentabilidad.costo_piezas_neto|floatformat:0 }} · MOD: ${{ rentabilidad.costo_mod_taller|floatformat:0 }} · Ext.: ${{ rentabilidad.costo_servicios_externos|floatformat:0 }} · Fletes: ${{ rentabilidad.costo_fletes|floatformat:0 }} · Campo: ${{ rentabilidad.costo_contratistas_campo|floatformat:0 }} · No Cal.: ${{ rentabilidad.costo_no_calidad|floatformat:0 }}</div>
+    </div></div>
+  </div>
+  {% if puede_ver_finanzas %}
+  <div class="col-md-3">
+    <div class="card shadow-sm border-0"><div class="card-body">
+      <div class="text-muted small">Utilidad Real</div>
+      <div class="fs-5 fw-bold">${{ rentabilidad.utilidad_real|floatformat:0 }}</div>
+    </div></div>
+  </div>
+  <div class="col-md-3">
+    <div class="card shadow-sm border-0 border-start border-4 {% if rentabilidad.cumple_meta %}border-success{% else %}border-danger{% endif %}"><div class="card-body">
+      <div class="text-muted small">% Margen Real (Meta {{ orden.meta_margen_pct }}%)</div>
+      <div class="fs-5 fw-bold {% if rentabilidad.cumple_meta %}text-success{% else %}text-danger{% endif %}">{{ rentabilidad.margen_real_pct }} %</div>
+    </div></div>
+  </div>
+  {% endif %}
+</div>
+{% endif %}
+
+<div class="row g-4">
+  <div class="col-lg-7">
+    <div class="card shadow-sm border-0 mb-4">
+      <div class="card-header bg-white fw-semibold">Ítems / Piezas de la Orden</div>
+      <div class="table-responsive">
+        <table class="table table-sm table-hover align-middle mb-0">
+          <thead class="table-light">
+            <tr>
+              <th>Código</th>
+              <th>Producto Terminado</th>
+              <th class="text-end">Cantidad</th>
+              {% if not es_almacen %}<th class="text-end">Costo Unit. BOM</th><th class="text-end">Subtotal</th>{% endif %}
+            </tr>
+          </thead>
+          <tbody>
+            {% for it in items %}
+            <tr>
+              <td class="fw-semibold">{{ it.producto.codigo_nuevo }}</td>
+              <td>{{ it.producto.descripcion }}</td>
+              <td class="text-end">{{ it.cantidad_ofertada }}</td>
+              {% if not es_almacen %}<td class="text-end">${{ it.costo_unitario_bom|floatformat:0 }}</td><td class="text-end">${{ it.costo_total_linea|floatformat:0 }}</td>{% endif %}
+            </tr>
+            {% empty %}
+            <tr><td colspan="5" class="text-center text-muted py-3">Sin ítems agregados todavía.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card shadow-sm border-0 mb-4">
+      <div class="card-header bg-white fw-semibold">Explosión de Materiales (BOM vs. Saldo Kardex)</div>
+      <div class="table-responsive">
+        <table class="table table-sm table-hover align-middle mb-0">
+          <thead class="table-light">
+            <tr><th>Insumo</th><th>Descripción</th><th class="text-end">Requerido</th><th class="text-end">Saldo Actual</th><th class="text-end">Faltante</th><th>Proceso Ext.</th></tr>
+          </thead>
+          <tbody>
+            {% for r in explosion_bom %}
+            <tr class="{% if r.faltante > 0 %}table-warning{% endif %}">
+              <td class="fw-semibold">{{ r.insumo.codigo_nuevo }}</td>
+              <td>{{ r.insumo.descripcion }}</td>
+              <td class="text-end">{{ r.requerido }} {{ r.insumo.unidad_medida }}</td>
+              <td class="text-end">{{ r.saldo_actual }}</td>
+              <td class="text-end fw-bold {% if r.faltante > 0 %}text-danger{% else %}text-success{% endif %}">{{ r.faltante }}</td>
+              <td>{{ r.procesos_externos }}</td>
+            </tr>
+            {% empty %}
+            <tr><td colspan="6" class="text-center text-muted py-3">Agrega ítems con reglas BOM configuradas para ver el requerimiento neto.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card shadow-sm border-0">
+      <div class="card-header bg-white fw-semibold d-flex justify-content-between align-items-center">
+        <span>Remisiones, Novedades y Traslados de la Orden</span>
+        <a href="{% url 'core:remision_list' %}" class="small text-decoration-none">Ver remisiones →</a>
+      </div>
+      <div class="card-body">
+        <h6 class="small fw-bold text-uppercase text-muted">Remisiones ({{ remisiones_op|length }})</h6>
+        <ul class="list-group list-group-flush mb-3">
+          {% for rm in remisiones_op %}
+          <li class="list-group-item px-0 d-flex justify-content-between align-items-center">
+            <span><a href="{% url 'core:remision_detail' rm.pk %}" class="fw-semibold text-decoration-none">{{ rm.numero_remision }}</a> · {{ rm.fecha_despacho }} · {{ rm.destino.nombre_destino }}</span>
+            <span class="badge {% if rm.estado == 'DESPACHO_PARCIAL' %}bg-warning text-dark{% elif rm.estado == 'ENTREGADA_CONFORME' %}bg-success{% else %}bg-secondary{% endif %}">{{ rm.get_estado_display }}</span>
+          </li>
+          {% empty %}
+          <li class="list-group-item px-0 text-muted small">Sin remisiones registradas.</li>
+          {% endfor %}
+        </ul>
+
+        <h6 class="small fw-bold text-uppercase text-muted">Novedades de Despacho ({{ novedades_op|length }})</h6>
+        <ul class="list-group list-group-flush mb-3">
+          {% for n in novedades_op %}
+          <li class="list-group-item px-0 d-flex justify-content-between align-items-center small">
+            <span><strong>{{ n.material.codigo_nuevo }}</strong> ({{ n.cantidad_afectada }}) — {{ n.get_tipo_novedad_display }}</span>
+            <span class="badge {% if n.estado == 'RESUELTA' %}bg-success{% else %}bg-danger{% endif %}">{{ n.get_estado_display }}</span>
+          </li>
+          {% empty %}
+          <li class="list-group-item px-0 text-muted small">Sin novedades abiertas.</li>
+          {% endfor %}
+        </ul>
+
+        {% if not es_almacen %}
+        <h6 class="small fw-bold text-uppercase text-muted">Traslados Contables & Fletes Prorrateados</h6>
+        <div class="small">
+          {% for tr in traslados_sal %}
+            <div class="text-success">− Saliente a {{ tr.orden_destino.codigo_op }}: {{ tr.descripcion }} (−${{ tr.costo_total|floatformat:0 }})</div>
+          {% endfor %}
+          {% for tr in traslados_ent %}
+            <div class="text-danger">+ Entrante desde {{ tr.orden_origen.codigo_op }}: {{ tr.descripcion }} (+${{ tr.costo_total|floatformat:0 }})</div>
+          {% endfor %}
+          {% for pf in prorrateos_op %}
+            <div class="text-primary">🚚 Flete {{ pf.viaje.fecha_viaje }} ({{ pf.porcentaje_asignado }}%): ${{ pf.monto_asignado|floatformat:0 }} {% if pf.viaje.es_urgencia_facturable_cliente %}<span class="badge bg-info text-dark">Facturable cliente</span>{% endif %}</div>
+          {% endfor %}
+        </div>
+        {% endif %}
+
+        <h6 class="small fw-bold text-uppercase text-muted mt-3">Planta, Terceros, Contratistas y No Calidad</h6>
+        <div class="small">
+          {% for a in asignaciones_op %}
+            <div>⚙️ Taller: {{ a.maquina.codigo_maquina }} ({{ a.operario.nombre_completo }}) · {{ a.horas_invertidas }}h · <span class="badge bg-light text-dark border">{{ a.get_estado_tarea_display }}</span>{% if not es_almacen %} — ${{ a.costo_total_asignacion|floatformat:0 }}{% endif %}</div>
+          {% endfor %}
+          {% for se in servicios_ext_op %}
+            <div>🧪 {{ se.get_tipo_proceso_display }} ({{ se.numero_remision_tercero }}) — {{ se.estado }}{% if not es_almacen %} · ${{ se.costo_total|floatformat:0 }}{% endif %}</div>
+          {% endfor %}
+          {% for rc in remisiones_contr_op %}
+            <div>🔧 Herramientas Contratista <a href="{% url 'core:remision_contratista_detail' rc.pk %}">{{ rc.numero_remision }}</a> ({{ rc.contratista.nombre_razon_social }}) — <span class="badge bg-info text-dark">{{ rc.get_estado_display }}</span></div>
+          {% endfor %}
+          {% if not es_almacen %}
+            {% for cm in costos_montaje_op %}
+              <div>🏗️ Montaje ({{ cm.contratista.nombre_razon_social }}): {{ cm.concepto }} — <strong>${{ cm.costo_mano_obra|floatformat:0 }}</strong></div>
+            {% endfor %}
+            {% for rn in reclamos_op %}
+              <div class="text-danger">⚠️ No Calidad #{{ rn.pk }}: {{ rn.descripcion_defecto|truncatechars:60 }} — <strong>${{ rn.costo_total_reproceso|floatformat:0 }}</strong></div>
+            {% endfor %}
+          {% endif %}
+        </div>
+      </div>
+    </div>
+  </div>
+
+  {% if puede_editar_items %}
+  <div class="col-lg-5">
+    <div class="card shadow-sm border-0">
+      <div class="card-header bg-white fw-semibold">Agregar Producto Terminado a la OP</div>
+      <div class="card-body">
+        <form method="post" novalidate>
+          {% csrf_token %}
+          {% for field in item_form %}
+          <div class="mb-3">
+            <label class="form-label small fw-semibold" for="{{ field.id_for_label }}">{{ field.label }}</label>
+            {{ field }}
+            {% if field.help_text %}<div class="form-text">{{ field.help_text }}</div>{% endif %}
+            {% for err in field.errors %}<div class="text-danger small">{{ err }}</div>{% endfor %}
+          </div>
+          {% endfor %}
+          <button type="submit" class="btn btn-primary btn-sm w-100">Agregar Ítem y Recalcular</button>
+        </form>
+      </div>
+    </div>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

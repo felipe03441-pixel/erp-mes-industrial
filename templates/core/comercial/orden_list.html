@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% block title %}Órdenes de Producción — ERP / MES{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <h4 class="mb-0">Órdenes de Producción</h4>
+  {% if puede_crear_op %}
+    <a href="{% url 'core:orden_create' %}" class="btn btn-primary btn-sm"><i class="bi bi-plus-lg me-1"></i>Nueva Orden (OP)</a>
+  {% endif %}
+</div>
+<form method="get" class="row g-2 mb-3">
+  <div class="col-md-3">
+    <select name="estado" class="form-select form-select-sm">
+      <option value="">Todos los estados</option>
+      {% for val, lbl in estados %}
+        <option value="{{ val }}" {% if estado_sel == val %}selected{% endif %}>{{ lbl }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div class="col-auto"><button class="btn btn-outline-secondary btn-sm">Filtrar</button></div>
+</form>
+<div class="card shadow-sm border-0">
+  <div class="table-responsive">
+    <table class="table table-hover align-middle mb-0">
+      <thead class="table-light">
+        <tr>
+          <th>Código OP</th>
+          <th>Cliente</th>
+          <th>Destino</th>
+          <th>Entrega</th>
+          <th>Estado</th>
+          {% if not es_almacen %}
+            {% if puede_ver_finanzas %}<th class="text-end">Venta</th>{% endif %}
+            <th class="text-end">Costo Real</th>
+            {% if puede_ver_finanzas %}<th class="text-end">% Margen (Meta 60%)</th>{% endif %}
+          {% endif %}
+          <th class="text-end">Acción</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for f in filas_ordenes %}
+        <tr>
+          <td class="fw-semibold">{{ f.op.codigo_op }}</td>
+          <td>{{ f.op.cliente.razon_social }}</td>
+          <td>{{ f.op.destino.nombre_destino }}</td>
+          <td>{{ f.op.fecha_compromiso_entrega }}</td>
+          <td>
+            <span class="badge {% if f.op.estado == 'DESPACHO_PARCIAL' %}bg-warning text-dark{% elif f.op.estado == 'ENTREGADA' or f.op.estado == 'CERRADA' %}bg-success{% else %}bg-primary{% endif %}">
+              {{ f.op.get_estado_display }}
+            </span>
+          </td>
+          {% if not es_almacen %}
+            {% if puede_ver_finanzas %}<td class="text-end">${{ f.op.valor_venta_aprobado|floatformat:0 }}</td>{% endif %}
+            <td class="text-end">${{ f.rentabilidad.costo_total_real|floatformat:0 }}</td>
+            {% if puede_ver_finanzas %}
+            <td class="text-end">
+              <span class="badge {% if f.rentabilidad.cumple_meta %}bg-success{% else %}bg-danger{% endif %}">
+                {{ f.rentabilidad.margen_real_pct }} %
+              </span>
+            </td>
+            {% endif %}
+          {% endif %}
+          <td class="text-end">
+            <a href="{% url 'core:orden_detail' f.op.pk %}" class="btn btn-outline-primary btn-sm">Ficha / BOM</a>
+          </td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="9" class="text-center text-muted py-4">Sin órdenes registradas.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+{% block title %}Hoja de Vida de Maquinaria — ERP / MES{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <div>
+    <h4 class="mb-0">Hoja de Vida Consolidada de Maquinaria</h4>
+    <small class="text-muted">Historial acumulado de intervenciones preventivas/correctivas, horas de parada y costo por equipo.</small>
+  </div>
+  {% if puede_editar %}
+    <a href="{% url 'core:mantenimiento_create' %}" class="btn btn-primary btn-sm">+ Programar Mantenimiento</a>
+  {% endif %}
+</div>
+
+<div class="row g-3 mb-4">
+  <div class="col-md-3"><div class="card shadow-sm border-0"><div class="card-body">
+    <div class="text-muted small">Máquinas en Parque</div>
+    <div class="fs-3 fw-bold">{{ total_maquinas }}</div>
+  </div></div></div>
+  <div class="col-md-3"><div class="card shadow-sm border-0"><div class="card-body">
+    <div class="text-muted small">Actualmente en Mantenimiento</div>
+    <div class="fs-3 fw-bold text-warning">{{ total_en_mantenimiento }}</div>
+  </div></div></div>
+  <div class="col-md-3"><div class="card shadow-sm border-0"><div class="card-body">
+    <div class="text-muted small">Costo Acumulado Mantenimiento</div>
+    <div class="fs-4 fw-bold text-primary">${{ costo_total_parque|floatformat:0 }}</div>
+  </div></div></div>
+  <div class="col-md-3"><div class="card shadow-sm border-0"><div class="card-body">
+    <div class="text-muted small">Horas de Parada Acumuladas</div>
+    <div class="fs-3 fw-bold text-danger">{{ horas_parada_total|floatformat:1 }} h</div>
+  </div></div></div>
+</div>
+
+<div class="card shadow-sm border-0">
+  <div class="table-responsive">
+    <table class="table table-hover align-middle mb-0">
+      <thead class="table-light">
+        <tr>
+          <th>Código</th>
+          <th>Máquina / Serie</th>
+          <th>Área</th>
+          <th>Estado Operativo</th>
+          <th class="text-center">Prev. / Corr.</th>
+          <th>Próximo Mant.</th>
+          <th class="text-end">Horas Parada</th>
+          <th class="text-end">Costo Acumulado</th>
+          <th class="text-end">Ficha</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for f in filas_parque %}
+        <tr class="{% if f.ots_vencidas > 0 %}table-danger{% elif f.maquina.estado_operativo == 'EN_MANTENIMIENTO' %}table-warning{% endif %}">
+          <td class="fw-semibold">{{ f.maquina.codigo_maquina }}</td>
+          <td>
+            <div class="fw-semibold">{{ f.maquina.nombre }}</div>
+            <div class="small text-muted">{{ f.maquina.marca_modelo|default:"-" }} {% if f.maquina.numero_serie %}· S/N {{ f.maquina.numero_serie }}{% endif %}</div>
+          </td>
+          <td class="small">{{ f.maquina.area_proceso }}</td>
+          <td>
+            <span class="badge {% if f.maquina.estado_operativo == 'OPERATIVA' %}bg-success{% elif f.maquina.estado_operativo == 'EN_MANTENIMIENTO' %}bg-warning text-dark{% else %}bg-secondary{% endif %}">
+              {{ f.maquina.get_estado_operativo_display }}
+            </span>
+          </td>
+          <td class="text-center small">
+            <span class="badge bg-info text-dark">{{ f.total_preventivos }} Prev</span>
+            <span class="badge bg-danger">{{ f.total_correctivos }} Corr</span>
+          </td>
+          <td class="small">
+            {% if f.proxima_programada %}
+              {{ f.proxima_programada }}
+              {% if f.ots_vencidas > 0 %}<span class="badge bg-danger ms-1">Vencido</span>{% endif %}
+            {% else %}-{% endif %}
+          </td>
+          <td class="text-end">{{ f.horas_parada_acumuladas|floatformat:1 }} h</td>
+          <td class="text-end fw-semibold">${{ f.costo_acumulado|floatformat:0 }}</td>
+          <td class="text-end">
+            <a href="{% url 'core:hoja_vida_detail' f.maquina.pk %}" class="btn btn-outline-primary btn-sm">Ver Hoja de Vida</a>
+          </td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="9" class="text-center text-muted py-4">Sin máquinas registradas.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
