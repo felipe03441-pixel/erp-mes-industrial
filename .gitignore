@@ -12,3 +12,6 @@ media/
 *.zip
 
 *.zip
+
+venv/
+.DS_Store
