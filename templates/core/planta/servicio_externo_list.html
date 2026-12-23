@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load moneda %}
 {% block title %}Procesos Externos (Terceros) — ERP / MES{% endblock %}
 {% block content %}
 <h4 class="mb-3">Envíos a Procesos Externos (Zincado, Galvanizado y Temple)</h4>
@@ -16,7 +17,7 @@
               <td class="small">{{ s.proveedor_servicio }}</td>
               <td>{{ s.get_tipo_proceso_display }}</td>
               <td class="text-end">{{ s.peso_total_kg }}</td>
-              {% if ver_costos %}<td class="text-end fw-semibold">${{ s.costo_total|floatformat:0 }}</td>{% endif %}
+              {% if ver_costos %}<td class="text-end fw-semibold">{{ s.costo_total|cop }}</td>{% endif %}
               <td><span class="badge {% if s.estado == 'REINGRESADO' %}bg-success{% else %}bg-warning text-dark{% endif %}">{{ s.get_estado_display }}</span></td>
               {% if puede_editar %}
               <td class="text-end">

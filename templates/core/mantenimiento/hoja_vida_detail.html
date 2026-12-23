@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load moneda %}
 {% block title %}Hoja de Vida {{ maquina.codigo_maquina }} — ERP / MES{% endblock %}
 {% block content %}
 <div class="d-flex justify-content-between align-items-center mb-3">
@@ -26,7 +27,7 @@
   </div></div></div>
   <div class="col-md-3"><div class="card shadow-sm border-0"><div class="card-body">
     <div class="text-muted small">Costo Acumulado Mantenimiento</div>
-    <div class="fs-4 fw-bold text-primary">${{ costo_acumulado|floatformat:0 }}</div>
+    <div class="fs-4 fw-bold text-primary">{{ costo_acumulado|cop }}</div>
   </div></div></div>
   <div class="col-md-3"><div class="card shadow-sm border-0"><div class="card-body">
     <div class="text-muted small">Horas Parada / Horas Producción</div>
@@ -59,7 +60,7 @@
           </td>
           <td class="small">{{ ot.responsable_tecnico }}</td>
           <td class="text-end">{{ ot.horas_parada }} h</td>
-          <td class="text-end fw-semibold">${{ ot.costo_intervencion|floatformat:0 }}</td>
+          <td class="text-end fw-semibold">{{ ot.costo_intervencion|cop }}</td>
           <td><span class="badge {% if ot.estado == 'COMPLETADO' %}bg-success{% elif ot.estado == 'EN_EJECUCION' %}bg-warning text-dark{% elif ot.estado == 'CANCELADO' %}bg-secondary{% else %}bg-primary{% endif %}">{{ ot.get_estado_display }}</span></td>
           {% if puede_editar %}
           <td class="text-end">

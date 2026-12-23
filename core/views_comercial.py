@@ -3,6 +3,7 @@ from django.contrib import messages
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse, reverse_lazy
+from django.utils import timezone
 from django.views.generic import CreateView, DetailView, ListView, UpdateView
 
 from .forms_comercial import (
@@ -18,19 +19,26 @@ from .models import (
     CotizacionComercial,
     ItemOrdenProduccion,
     OrdenProduccion,
+    ReporteProduccionItem,
     UbicacionDestino,
     Usuario,
 )
 from .services import (
     calcular_explosion_bom_orden,
-    obtener_costo_unitario_bom_producto,
     registrar_auditoria,
 )
+from .services_produccion import agregar_item_orden
+from .services_retales import obtener_alertas_retales_orden
 
+ROLES_SOLO_ADMIN = (Usuario.Rol.ADMINISTRADOR,)
 ROLES_GESTION_COMERCIAL = (Usuario.Rol.ADMINISTRADOR, Usuario.Rol.GERENCIA_COMERCIAL)
 ROLES_LECTURA_COMERCIAL = (
     Usuario.Rol.ADMINISTRADOR,
     Usuario.Rol.GERENCIA_COMERCIAL,
+    Usuario.Rol.SUPERVISOR_PRODUCCION,
+)
+ROLES_REPORTE_PRODUCCION = (
+    Usuario.Rol.ADMINISTRADOR,
     Usuario.Rol.SUPERVISOR_PRODUCCION,
 )
 ROLES_TODOS = (
@@ -299,19 +307,12 @@ class OrdenCreateView(RoleRequiredMixin, CreateView):
 
 
 class OrdenUpdateView(RoleRequiredMixin, UpdateView):
+    """Solo el Administrador puede modificar una Orden de Producción."""
+
     model = OrdenProduccion
     form_class = OrdenProduccionForm
     template_name = "core/form_generico.html"
-    allowed_roles = ROLES_LECTURA_COMERCIAL
-
-    def get_form(self, form_class=None):
-        form = super().get_form(form_class)
-        # El Supervisor de Producción puede actualizar estado/observaciones, no el valor de venta
-        if not self.request.user.is_superuser and self.request.user.rol == Usuario.Rol.SUPERVISOR_PRODUCCION:
-            for f_name in ("cotizacion", "cliente", "destino", "valor_venta_aprobado", "meta_margen_pct"):
-                if f_name in form.fields:
-                    form.fields[f_name].disabled = True
-        return form
+    allowed_roles = ROLES_SOLO_ADMIN
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
@@ -354,23 +355,73 @@ class OrdenDetailView(RoleRequiredMixin, DetailView):
         user = self.request.user
         es_almacen = not user.is_superuser and user.rol == Usuario.Rol.ALMACENISTA
         puede_ver_finanzas = user.is_superuser or user.rol in ROLES_GESTION_COMERCIAL
-        puede_editar_items = user.is_superuser or user.rol in ROLES_LECTURA_COMERCIAL
+        orden_activa = self.object.estado not in (
+            OrdenProduccion.Estado.CERRADA,
+            OrdenProduccion.Estado.ANULADA,
+        )
+        # Solo el Administrador puede modificar la OP y sus ítems
+        puede_modificar_op = user.is_superuser or user.rol in ROLES_SOLO_ADMIN
+        puede_editar_items = puede_modificar_op and orden_activa
+        puede_reportar_produccion = (
+            (user.is_superuser or user.rol in ROLES_REPORTE_PRODUCCION) and orden_activa
+        )
+
+        items = list(self.object.items.select_related("producto").order_by("producto__codigo_nuevo"))
+        total_ofertado = sum((it.cantidad_ofertada for it in items), Decimal("0.00"))
+        total_fabricado = sum((it.cantidad_fabricada for it in items), Decimal("0.00"))
+        total_pendiente = sum((it.cantidad_pendiente for it in items), Decimal("0.00"))
+        pct_avance = (
+            min(Decimal("100.00"), ((total_fabricado / total_ofertado) * Decimal("100.00")).quantize(Decimal("0.01")))
+            if total_ofertado > Decimal("0.00")
+            else Decimal("0.00")
+        )
+
+        explosion_bom = calcular_explosion_bom_orden(self.object)
+        alertas_retales = obtener_alertas_retales_orden(self.object, explosion_bom)
+        puede_asignar_retal = (
+            user.is_superuser
+            or user.rol
+            in (
+                Usuario.Rol.ADMINISTRADOR,
+                Usuario.Rol.SUPERVISOR_PRODUCCION,
+                Usuario.Rol.ALMACENISTA,
+            )
+        ) and orden_activa
+        puede_ver_bom = user.is_superuser or user.rol in ROLES_LECTURA_COMERCIAL
 
         ctx.update(
             {
-                "items": self.object.items.select_related("producto").order_by("producto__codigo_nuevo"),
-                "explosion_bom": calcular_explosion_bom_orden(self.object),
+                "items": items,
+                "resumen_avance": {
+                    "ofertado": total_ofertado,
+                    "fabricado": total_fabricado,
+                    "pendiente": total_pendiente,
+                    "porcentaje": pct_avance,
+                },
+                "explosion_bom": explosion_bom,
+                "alertas_retales": alertas_retales,
+                "puede_asignar_retal": puede_asignar_retal,
+                "puede_ver_bom": puede_ver_bom,
                 "es_almacen": es_almacen,
                 "puede_ver_finanzas": puede_ver_finanzas,
+                "puede_modificar_op": puede_modificar_op,
                 "puede_editar_items": puede_editar_items,
+                "puede_reportar_produccion": puede_reportar_produccion,
+                "hoy_iso": timezone.localdate().isoformat(),
                 "item_form": kwargs.get("item_form") or ItemOrdenProduccionForm(),
                 "rentabilidad": None if es_almacen else self.object.calcular_rentabilidad(),
+                "historial_cambios_bom": self.object.historial_cambios_bom.select_related(
+                    "producto", "conjunto_origen", "registrado_por"
+                )[:40],
+                "reportes_produccion_op": ReporteProduccionItem.objects.filter(
+                    item_orden__orden=self.object
+                ).select_related("item_orden__producto", "asignacion_planta__maquina", "registrado_por")[:40],
                 "remisiones_op": self.object.remisiones.select_related("destino", "firmado_supervisor").order_by("-fecha_despacho"),
                 "novedades_op": self.object.novedades_despacho.select_related("remision", "material").order_by("-creado_en"),
                 "traslados_sal": self.object.traslados_salientes.select_related("orden_destino", "remision_origen"),
                 "traslados_ent": self.object.traslados_entrantes.select_related("orden_origen", "remision_origen"),
                 "prorrateos_op": self.object.prorrateos_flete.select_related("viaje", "destino"),
-                "asignaciones_op": self.object.asignaciones_planta.select_related("operario", "maquina"),
+                "asignaciones_op": self.object.asignaciones_planta.select_related("operario", "maquina", "item_orden__producto"),
                 "servicios_ext_op": self.object.servicios_externos.all(),
                 "costos_montaje_op": self.object.costos_montaje.select_related("contratista"),
                 "reclamos_op": self.object.reclamos_no_calidad.select_related("pieza", "contratista_reporta"),
@@ -381,25 +432,20 @@ class OrdenDetailView(RoleRequiredMixin, DetailView):
 
     def post(self, request, *args, **kwargs):
         self.object = self.get_object()
-        if not (request.user.is_superuser or request.user.rol in ROLES_LECTURA_COMERCIAL):
-            raise PermissionDenied("No tienes permisos para modificar los ítems de esta orden.")
+        if not (request.user.is_superuser or request.user.rol in ROLES_SOLO_ADMIN):
+            raise PermissionDenied("Solo el Administrador puede modificar los ítems de una Orden de Producción.")
 
         form = ItemOrdenProduccionForm(request.POST)
         if form.is_valid():
-            item = form.save(commit=False)
-            item.orden = self.object
-            if not item.costo_unitario_bom or item.costo_unitario_bom <= Decimal("0.00"):
-                item.costo_unitario_bom = obtener_costo_unitario_bom_producto(item.producto)
+            cd = form.cleaned_data
             try:
-                item.full_clean()
-                item.save()
-                registrar_auditoria(
-                    request.user,
-                    "COMERCIAL",
-                    "AGREGAR_ITEM_OP",
-                    "ItemOrdenProduccion",
-                    item.pk,
-                    {"orden": self.object.codigo_op, "producto": item.producto.codigo_nuevo, "cant": str(item.cantidad_ofertada)},
+                item = agregar_item_orden(
+                    orden=self.object,
+                    producto=cd["producto"],
+                    cantidad_ofertada=cd["cantidad_ofertada"],
+                    costo_unitario_bom=cd.get("costo_unitario_bom"),
+                    motivo=cd.get("motivo") or "",
+                    usuario=request.user,
                 )
                 messages.success(request, f"Ítem '{item.producto.codigo_nuevo}' agregado a {self.object.codigo_op}.")
                 return redirect("core:orden_detail", pk=self.object.pk)

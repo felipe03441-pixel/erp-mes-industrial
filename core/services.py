@@ -9,6 +9,8 @@ from .models import (
     AuditLog,
     CatalogoMaterial,
     DespieceBOM,
+    DespieceItemOrden,
+    ItemOrdenProduccion,
     MovimientoInventario,
     OrdenProduccion,
 )
@@ -231,36 +233,75 @@ def aplicar_ajuste_conteo_fisico(
 
 
 def obtener_costo_unitario_bom_producto(producto: CatalogoMaterial) -> Decimal:
-    """Calcula el costo unitario BOM de un producto terminado; si no tiene despiece usa costo_referencia."""
+    """Calcula el costo unitario BOM de un PT usando el costo proporcional real de cada insumo."""
     reglas = DespieceBOM.objects.filter(producto_terminado=producto).select_related("insumo")
     if not reglas.exists():
-        return producto.costo_referencia
-    total = Decimal("0.00")
-    for r in reglas:
-        total += r.cantidad_unitaria * r.insumo.costo_referencia
+        return (producto.costo_referencia or Decimal("0.00")).quantize(Decimal("0.01"))
+    total = sum((r.subtotal_costo for r in reglas), Decimal("0.00"))
     return total.quantize(Decimal("0.01"))
+
+
+@transaction.atomic
+def precargar_despiece_item_orden(item: ItemOrdenProduccion) -> int:
+    """
+    Congela un snapshot inmutable del despiece técnico (DespieceBOM) del PT dentro de DespieceItemOrden.
+    Editar la receta maestra posteriormente NO alterará esta orden.
+    """
+    if item.despiece_snapshot.exists():
+        return 0
+    reglas = list(
+        DespieceBOM.objects.filter(producto_terminado=item.producto)
+        .select_related("insumo")
+        .order_by("orden", "insumo__codigo_nuevo")
+    )
+    if not reglas:
+        return 0
+    snapshots = [
+        DespieceItemOrden(
+            item_orden=item,
+            insumo=r.insumo,
+            orden_secuencia=r.orden,
+            cantidad_unitaria=r.cantidad_unitaria,
+            unidad_consumo=r.unidad_consumo_efectiva,
+            medida_corte_mm=r.medida_corte_mm,
+            costo_unitario_insumo=r.costo_unitario_proporcional,
+            requiere_proceso_externo=r.requiere_proceso_externo,
+            observacion=r.observacion,
+        )
+        for r in reglas
+    ]
+    DespieceItemOrden.objects.bulk_create(snapshots)
+    return len(snapshots)
 
 
 def calcular_explosion_bom_orden(orden: OrdenProduccion) -> list[dict]:
     """
     Explota el BOM de todos los ítems ofertados de una Orden de Producción y lo cruza
     contra el saldo real actual en Kardex para identificar faltantes de compra.
+    Prioriza el snapshot inmutable (DespieceItemOrden) y hace fallback a DespieceBOM para órdenes previas.
     """
-    items = orden.items.select_related("producto").all()
+    items = list(
+        orden.items.select_related("producto").prefetch_related("despiece_snapshot__insumo").all()
+    )
     if not items:
         return []
 
-    productos_ids = [it.producto_id for it in items]
-    reglas = DespieceBOM.objects.filter(producto_terminado_id__in=productos_ids).select_related(
-        "producto_terminado", "insumo"
-    )
+    productos_sin_snapshot = [
+        it.producto_id for it in items if not list(it.despiece_snapshot.all())
+    ]
     reglas_por_pt: dict[int, list[DespieceBOM]] = {}
-    for r in reglas:
-        reglas_por_pt.setdefault(r.producto_terminado_id, []).append(r)
+    if productos_sin_snapshot:
+        reglas = DespieceBOM.objects.filter(producto_terminado_id__in=productos_sin_snapshot).select_related(
+            "producto_terminado", "insumo"
+        )
+        for r in reglas:
+            reglas_por_pt.setdefault(r.producto_terminado_id, []).append(r)
 
     acumulado: dict[int, dict] = {}
     for it in items:
-        for r in reglas_por_pt.get(it.producto_id, []):
+        snaps = list(it.despiece_snapshot.all())
+        fuente = snaps if snaps else reglas_por_pt.get(it.producto_id, [])
+        for r in fuente:
             req = (it.cantidad_ofertada * r.cantidad_unitaria).quantize(Decimal("0.0001"))
             entry = acumulado.setdefault(
                 r.insumo_id,

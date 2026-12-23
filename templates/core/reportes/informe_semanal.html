@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load moneda %}
 {% block title %}Informe Semanal — ERP / MES{% endblock %}
 {% block content %}
 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
@@ -45,24 +46,24 @@
   {% if puede_ver_finanzas %}
   <div class="col-md-3"><div class="card shadow-sm border-0"><div class="card-body">
     <div class="text-muted small">Venta Consolidada</div>
-    <div class="fs-4 fw-bold text-primary">${{ datos.totales.venta|floatformat:0 }}</div>
+    <div class="fs-4 fw-bold text-primary">{{ datos.totales.venta|cop }}</div>
   </div></div></div>
   {% endif %}
   <div class="col-md-3"><div class="card shadow-sm border-0"><div class="card-body">
     <div class="text-muted small">Costo Total Real</div>
-    <div class="fs-4 fw-bold">${{ datos.totales.costo_total|floatformat:0 }}</div>
+    <div class="fs-4 fw-bold">{{ datos.totales.costo_total|cop }}</div>
   </div></div></div>
   {% if puede_ver_finanzas %}
   <div class="col-md-3"><div class="card shadow-sm border-0 border-start border-4 {% if datos.totales.margen_promedio_pct >= 60 %}border-success{% else %}border-danger{% endif %}"><div class="card-body">
     <div class="text-muted small">Margen Promedio (Meta 60%)</div>
     <div class="fs-4 fw-bold {% if datos.totales.margen_promedio_pct >= 60 %}text-success{% else %}text-danger{% endif %}">{{ datos.totales.margen_promedio_pct }} %</div>
-    <div class="small text-muted">Utilidad: ${{ datos.totales.utilidad|floatformat:0 }}</div>
+    <div class="small text-muted">Utilidad: {{ datos.totales.utilidad|cop }}</div>
   </div></div></div>
   {% endif %}
   <div class="col-md-3"><div class="card shadow-sm border-0"><div class="card-body">
     <div class="text-muted small">Control de Cuadre Operativo</div>
-    <div class="small">Traslados suma cero: <strong class="text-success">${{ datos.cuadre_suma_cero|floatformat:0 }}</strong></div>
-    <div class="small">Fletes: <strong>${{ datos.total_prorrateado_flete|floatformat:0 }}</strong> / ${{ datos.total_viajes_flete|floatformat:0 }}</div>
+    <div class="small">Traslados suma cero: <strong class="text-success">{{ datos.cuadre_suma_cero|cop }}</strong></div>
+    <div class="small">Fletes: <strong>{{ datos.total_prorrateado_flete|cop }}</strong> / {{ datos.total_viajes_flete|cop }}</div>
   </div></div></div>
 </div>
 
@@ -86,16 +87,16 @@
           <td class="fw-semibold"><a href="{% url 'core:orden_detail' f.op.pk %}" class="text-decoration-none">{{ f.codigo_op }}</a></td>
           <td class="small">{{ f.cliente }}<br><span class="text-muted">{{ f.destino }}</span></td>
           <td class="small">{{ f.estado_display }}</td>
-          {% if puede_ver_finanzas %}<td class="text-end">${{ f.valor_venta|floatformat:0 }}</td>{% endif %}
-          <td class="text-end">${{ f.costo_piezas_neto|floatformat:0 }}</td>
-          <td class="text-end">${{ f.costo_mod_taller|floatformat:0 }}</td>
-          <td class="text-end">${{ f.costo_servicios_externos|floatformat:0 }}</td>
-          <td class="text-end">${{ f.costo_fletes|floatformat:0 }}</td>
-          <td class="text-end">${{ f.costo_contratistas_campo|floatformat:0 }}</td>
-          <td class="text-end">${{ f.costo_no_calidad|floatformat:0 }}</td>
-          <td class="text-end fw-bold">${{ f.costo_total_real|floatformat:0 }}</td>
+          {% if puede_ver_finanzas %}<td class="text-end">{{ f.valor_venta|cop }}</td>{% endif %}
+          <td class="text-end">{{ f.costo_piezas_neto|cop }}</td>
+          <td class="text-end">{{ f.costo_mod_taller|cop }}</td>
+          <td class="text-end">{{ f.costo_servicios_externos|cop }}</td>
+          <td class="text-end">{{ f.costo_fletes|cop }}</td>
+          <td class="text-end">{{ f.costo_contratistas_campo|cop }}</td>
+          <td class="text-end">{{ f.costo_no_calidad|cop }}</td>
+          <td class="text-end fw-bold">{{ f.costo_total_real|cop }}</td>
           {% if puede_ver_finanzas %}
-            <td class="text-end">${{ f.utilidad_real|floatformat:0 }}</td>
+            <td class="text-end">{{ f.utilidad_real|cop }}</td>
             <td class="text-end"><span class="badge {% if f.cumple_meta %}bg-success{% else %}bg-danger{% endif %}">{{ f.margen_real_pct }} %</span></td>
           {% endif %}
         </tr>
@@ -133,7 +134,7 @@
   </div>
   <div class="col-lg-6">
     <div class="card shadow-sm border-0">
-      <div class="card-header bg-white fw-semibold">3. Traslados Contables ({{ datos.traslados|length }} · Bruto ${{ datos.total_trasladado_bruto|floatformat:0 }})</div>
+      <div class="card-header bg-white fw-semibold">3. Traslados Contables ({{ datos.traslados|length }} · Bruto {{ datos.total_trasladado_bruto|cop }})</div>
       <div class="table-responsive">
         <table class="table table-sm mb-0 small">
           <thead class="table-light"><tr><th>Origen (−)</th><th>Destino (+)</th><th>Concepto</th><th class="text-end">Monto</th></tr></thead>
@@ -143,7 +144,7 @@
               <td><span class="badge bg-success">{{ t.orden_origen.codigo_op }}</span></td>
               <td><span class="badge bg-danger">{{ t.orden_destino.codigo_op }}</span></td>
               <td>{{ t.descripcion|truncatechars:45 }}</td>
-              <td class="text-end fw-semibold">${{ t.costo_total|floatformat:0 }}</td>
+              <td class="text-end fw-semibold">{{ t.costo_total|cop }}</td>
             </tr>
             {% empty %}
             <tr><td colspan="4" class="text-center text-muted py-3">Sin traslados en el periodo.</td></tr>

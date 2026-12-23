@@ -1,0 +1,92 @@
+{% extends "base.html" %}
+{% block title %}Conjuntos / Kits (Plantillas BOM){% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+  <div>
+    <h4 class="mb-0"><i class="bi bi-boxes text-primary me-2"></i>Conjuntos / Kits (Plantillas Virtuales BOM)</h4>
+    <small class="text-muted">Plantillas compuestas que explotan componentes reales del Catálogo en Órdenes y Remisiones sin duplicar inventario ni Kardex.</small>
+  </div>
+  {% if puede_gestionar %}
+  <div class="d-flex gap-2">
+    <a href="{% url 'core:conjunto_plantilla_excel' %}" class="btn btn-outline-success btn-sm">
+      <i class="bi bi-file-earmark-excel me-1"></i>Plantilla Excel (.xlsx)
+    </a>
+    <a href="{% url 'core:conjunto_importar_excel' %}" class="btn btn-success btn-sm">
+      <i class="bi bi-upload me-1"></i>Importar Conjuntos
+    </a>
+    <a href="{% url 'core:conjunto_create' %}" class="btn btn-primary btn-sm">
+      <i class="bi bi-plus-circle me-1"></i>Nuevo Conjunto
+    </a>
+  </div>
+  {% endif %}
+</div>
+
+<div class="mb-3">
+  <div class="input-group input-group-sm">
+    <span class="input-group-text bg-primary text-white fw-semibold">Buscar Conjunto</span>
+    <input id="kit-live-search" type="text" class="form-control" autocomplete="off"
+           placeholder="Escribe código o nombre del kit (ej: KIT-001, anclaje estructural, soporte)...">
+    <span id="kit-live-count" class="input-group-text bg-light text-muted small">{{ conjuntos|length }} kits</span>
+    <button id="kit-live-clear" type="button" class="btn btn-outline-secondary">&times;</button>
+  </div>
+</div>
+
+<div class="card shadow-sm">
+  <div class="table-responsive">
+    <table class="table table-hover table-sm align-middle mb-0 small" id="tabla-conjuntos">
+      <thead class="table-light">
+        <tr>
+          <th>Código</th>
+          <th>Nombre del Conjunto</th>
+          <th class="text-center">Componentes</th>
+          <th class="text-center">Estado</th>
+          <th>Descripción</th>
+          <th class="text-end">Acción</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for c in conjuntos %}
+        <tr>
+          <td class="fw-bold text-primary">{{ c.codigo }}</td>
+          <td class="fw-semibold">{{ c.nombre }}</td>
+          <td class="text-center"><span class="badge bg-info text-dark">{{ c.num_componentes }} ítems</span></td>
+          <td class="text-center">
+            {% if c.activo %}<span class="badge bg-success">Activo</span>{% else %}<span class="badge bg-secondary">Inactivo</span>{% endif %}
+          </td>
+          <td class="text-muted">{{ c.descripcion|truncatechars:70|default:"-" }}</td>
+          <td class="text-end">
+            <a href="{% url 'core:conjunto_detail' c.pk %}" class="btn btn-outline-primary btn-sm py-0">Ver / Receta</a>
+          </td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="6" class="text-center text-muted py-4">Aún no hay conjuntos cargados. Crea uno manual o importa desde Excel.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+  const input = document.getElementById("kit-live-search");
+  const count = document.getElementById("kit-live-count");
+  const clearBtn = document.getElementById("kit-live-clear");
+  const rows = Array.from(document.querySelectorAll("#tabla-conjuntos tbody tr")).filter(r => r.querySelectorAll("td").length > 1);
+  const norm = s => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  function filter() {
+    const terms = norm(input.value).trim().split(/\s+/).filter(Boolean);
+    let shown = 0;
+    rows.forEach(r => {
+      const ok = terms.length === 0 || terms.every(t => norm(r.textContent).includes(t));
+      r.style.display = ok ? "" : "none";
+      if (ok) shown++;
+    });
+    count.textContent = terms.length ? `${shown} de ${rows.length}` : `${rows.length} kits`;
+  }
+  if (input && rows.length) {
+    input.addEventListener("input", filter);
+    clearBtn.addEventListener("click", () => { input.value = ""; filter(); input.focus(); });
+  }
+});
+</script>
+{% endblock %}

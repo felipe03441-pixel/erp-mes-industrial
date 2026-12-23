@@ -10,6 +10,7 @@ from .models import (
     CostoMontajeContratista,
     DetalleRemisionContratista,
     HerramientaCustodia,
+    ItemOrdenProduccion,
     Maquina,
     MovimientoHerramientaCustodia,
     MovimientoInventario,
@@ -42,6 +43,7 @@ def registrar_asignacion_planta(
     horas_invertidas: Decimal,
     cantidad_producida: Decimal = Decimal("0.00"),
     estado_tarea: str = AsignacionPlanta.EstadoTarea.PROGRAMADA,
+    item_orden: ItemOrdenProduccion | None = None,
     usuario=None,
 ) -> AsignacionPlanta:
     if not operario.activo:
@@ -53,6 +55,7 @@ def registrar_asignacion_planta(
 
     asig = AsignacionPlanta(
         orden=orden,
+        item_orden=item_orden,
         operario=operario,
         maquina=maquina,
         fecha_trabajo=fecha_trabajo,
@@ -77,6 +80,7 @@ def registrar_asignacion_planta(
         objeto_id=asig.pk,
         detalle={
             "orden": orden.codigo_op,
+            "item_orden": item_orden.producto.codigo_nuevo if item_orden else None,
             "operario": operario.codigo_operario,
             "maquina": maquina.codigo_maquina,
             "complejidad": complejidad,

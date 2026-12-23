@@ -1,6 +1,19 @@
 {% extends "base.html" %}
+{% load moneda %}
 {% block title %}Despiece (BOM) — ERP / MES{% endblock %}
 {% block content %}
+<!-- IMPORT_BOM_TOOLBAR -->
+{% if request.user.is_superuser or request.user.rol == 'ADMIN' or request.user.rol == 'SUPERVISOR' %}
+<div class="d-flex justify-content-end gap-2 mb-2">
+  <a href="{% url 'core:bom_plantilla_excel' %}" class="btn btn-outline-success btn-sm">
+    <i class="bi bi-file-earmark-excel me-1"></i>Plantilla BOM (.xlsx)
+  </a>
+  <a href="{% url 'core:bom_importar_excel' %}" class="btn btn-success btn-sm">
+    <i class="bi bi-upload me-1"></i>Importar BOM desde Excel
+  </a>
+</div>
+{% endif %}
+
 <h4 class="mb-3">Despiece Técnico de Materiales (BOM)</h4>
 <div class="row g-4">
   <div class="col-lg-8">
@@ -18,18 +31,49 @@
     <div class="card shadow-sm border-0">
       <div class="table-responsive">
         <table class="table table-hover align-middle mb-0">
-          <thead class="table-light"><tr><th>Producto Terminado</th><th>Insumo</th><th class="text-end">Cant. Unitaria</th><th class="text-end">Corte (mm)</th><th>Proceso Ext.</th></tr></thead>
+          <thead class="table-light"><tr><th>Orden</th><th>Producto Terminado</th><th>Insumo</th><th class="text-end">Cant. / Medida</th><th class="text-end">Subtotal</th><th>Observación</th><th>Plano</th></tr></thead>
           <tbody>
             {% for b in reglas_bom %}
             <tr>
-              <td class="fw-semibold">{{ b.producto_terminado.codigo_nuevo }}</td>
-              <td>{{ b.insumo.codigo_nuevo }} — {{ b.insumo.descripcion }}</td>
-              <td class="text-end">{{ b.cantidad_unitaria|floatformat:4 }} {{ b.insumo.unidad_medida }}</td>
-              <td class="text-end">{{ b.medida_corte_mm }}</td>
-              <td>{{ b.requiere_proceso_externo|default:"-" }}</td>
+              <td class="text-center text-muted small">{{ b.orden }}</td>
+              <td class="fw-semibold">
+                {{ b.producto_terminado.codigo_nuevo }}
+                <div><a href="{% url 'core:material_despiece' b.producto_terminado.pk %}" class="small text-decoration-none">Ver / Editar Receta →</a></div>
+              </td>
+              <td>
+                {{ b.insumo.codigo_nuevo }} — {{ b.insumo.descripcion }}
+                {% if b.insumo.tiene_plano %}
+                  <button type="button"
+                          class="btn btn-outline-secondary btn-sm py-0 px-1 ms-1 btn-ver-plano"
+                          title="Ver plano del insumo"
+                          data-plano-url="{% url 'core:material_ver_plano' b.insumo.pk %}"
+                          data-plano-titulo="{{ b.insumo.codigo_nuevo }} — {{ b.insumo.descripcion }}"
+                          data-plano-version="{{ b.insumo.version_plano }}"
+                          data-plano-tipo="{{ b.insumo.tipo_plano }}">
+                    <i class="bi bi-file-earmark-ruled"></i>
+                  </button>
+                {% endif %}
+              </td>
+              <td class="text-end">{{ b.cantidad_unitaria|floatformat:4 }} {{ b.unidad_consumo_efectiva }}</td>
+              <td class="text-end fw-semibold">{{ b.subtotal_costo|cop }}</td>
+              <td class="small text-muted">{{ b.observacion|default:b.requiere_proceso_externo|default:"-" }}</td>
+              <td class="text-nowrap">
+                {% if b.producto_terminado.tiene_plano %}
+                  <button type="button"
+                          class="btn btn-outline-info btn-sm py-0 px-2 btn-ver-plano"
+                          data-plano-url="{% url 'core:material_ver_plano' b.producto_terminado.pk %}"
+                          data-plano-titulo="{{ b.producto_terminado.codigo_nuevo }} — {{ b.producto_terminado.descripcion }}"
+                          data-plano-version="{{ b.producto_terminado.version_plano }}"
+                          data-plano-tipo="{{ b.producto_terminado.tipo_plano }}">
+                    <i class="bi bi-file-earmark-ruled me-1"></i>Ver Plano{% if b.producto_terminado.version_plano %} ({{ b.producto_terminado.version_plano }}){% endif %}
+                  </button>
+                {% else %}
+                  <span class="text-muted small">-</span>
+                {% endif %}
+              </td>
             </tr>
             {% empty %}
-            <tr><td colspan="5" class="text-center text-muted py-4">Sin reglas BOM registradas.</td></tr>
+            <tr><td colspan="7" class="text-center text-muted py-4">Sin reglas BOM registradas.</td></tr>
             {% endfor %}
           </tbody>
         </table>

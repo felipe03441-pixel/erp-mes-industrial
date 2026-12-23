@@ -1,7 +1,10 @@
 {% extends "base.html" %}
+{% load moneda %}
+{% load conjuntos_tags %}
 {% block title %}{{ orden.codigo_op }} — Ficha de Orden{% endblock %}
 {% block content %}
-<div class="d-flex justify-content-between align-items-center mb-3">
+{% panel_explotar_conjunto_orden orden %}
+<div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
   <div>
     <h4 class="mb-0">
       {{ orden.codigo_op }} — {{ orden.cliente.razon_social }}
@@ -9,18 +12,37 @@
         {{ orden.get_estado_display }}
       </span>
     </h4>
-    <small class="text-muted">Destino: {{ orden.destino }} · Cotización: {{ orden.cotizacion.codigo_cotizacion }} v{{ orden.cotizacion.version }} · Tope Flete: ${{ orden.cotizacion.tope_flete_ofertado|floatformat:0 }} · Entrega: {{ orden.fecha_compromiso_entrega }}</small>
+    <small class="text-muted">Destino: {{ orden.destino }} · Cotización: {{ orden.cotizacion.codigo_cotizacion }} v{{ orden.cotizacion.version }} · Tope Flete: {{ orden.cotizacion.tope_flete_ofertado|cop }} · Entrega: {{ orden.fecha_compromiso_entrega }}</small>
   </div>
   <div class="d-flex gap-2">
     {% if not es_almacen %}
       <a href="{% url 'core:orden_ics' orden.pk %}" class="btn btn-outline-info btn-sm"><i class="bi bi-calendar-plus me-1"></i>Recordatorio (.ics)</a>
     {% endif %}
-    {% if puede_editar_items %}
+    {% if puede_modificar_op %}
       <a href="{% url 'core:orden_update' orden.pk %}" class="btn btn-outline-primary btn-sm">Editar OP</a>
     {% endif %}
     <a href="{% url 'core:orden_list' %}" class="btn btn-outline-secondary btn-sm">← Volver</a>
   </div>
 </div>
+
+{% if items %}
+<div class="card shadow-sm border-0 mb-3">
+  <div class="card-body py-2">
+    <div class="d-flex justify-content-between align-items-center small mb-1 flex-wrap gap-2">
+      <span class="fw-semibold"><i class="bi bi-speedometer2 me-1 text-primary"></i>Avance de Fabricación vs. Oferta</span>
+      <span>
+        Ofertado: <strong>{{ resumen_avance.ofertado|floatformat:2 }}</strong> ·
+        Fabricado: <strong class="text-success">{{ resumen_avance.fabricado|floatformat:2 }}</strong> ·
+        Pendiente: <strong class="{% if resumen_avance.pendiente > 0 %}text-warning-emphasis{% else %}text-success{% endif %}">{{ resumen_avance.pendiente|floatformat:2 }}</strong>
+        ({{ resumen_avance.porcentaje }} %)
+      </span>
+    </div>
+    <div class="progress" style="height: 10px;">
+      <div class="progress-bar {% if resumen_avance.pendiente == 0 %}bg-success{% else %}bg-primary{% endif %}" role="progressbar" style="width: {{ resumen_avance.porcentaje|stringformat:'0.2f' }}%;" aria-valuenow="{{ resumen_avance.porcentaje }}" aria-valuemin="0" aria-valuemax="100"></div>
+    </div>
+  </div>
+</div>
+{% endif %}
 
 {% if not es_almacen and rentabilidad %}
 <div class="row g-3 mb-3">
@@ -28,22 +50,22 @@
   <div class="col-md-3">
     <div class="card shadow-sm border-0"><div class="card-body">
       <div class="text-muted small">Venta Aprobada (sin IVA)</div>
-      <div class="fs-5 fw-bold">${{ orden.valor_venta_aprobado|floatformat:0 }}</div>
+      <div class="fs-5 fw-bold">{{ orden.valor_venta_aprobado|cop }}</div>
     </div></div>
   </div>
   {% endif %}
   <div class="col-md-3">
     <div class="card shadow-sm border-0"><div class="card-body">
       <div class="text-muted small">Costo Total Real</div>
-      <div class="fs-5 fw-bold">${{ rentabilidad.costo_total_real|floatformat:0 }}</div>
-      <div class="small text-muted">Piezas: ${{ rentabilidad.costo_piezas_neto|floatformat:0 }} · MOD: ${{ rentabilidad.costo_mod_taller|floatformat:0 }} · Ext.: ${{ rentabilidad.costo_servicios_externos|floatformat:0 }} · Fletes: ${{ rentabilidad.costo_fletes|floatformat:0 }} · Campo: ${{ rentabilidad.costo_contratistas_campo|floatformat:0 }} · No Cal.: ${{ rentabilidad.costo_no_calidad|floatformat:0 }}</div>
+      <div class="fs-5 fw-bold">{{ rentabilidad.costo_total_real|cop }}</div>
+      <div class="small text-muted">Piezas: {{ rentabilidad.costo_piezas_neto|cop }} · MOD: {{ rentabilidad.costo_mod_taller|cop }} · Ext.: {{ rentabilidad.costo_servicios_externos|cop }} · Fletes: {{ rentabilidad.costo_fletes|cop }} · Campo: {{ rentabilidad.costo_contratistas_campo|cop }} · No Cal.: {{ rentabilidad.costo_no_calidad|cop }}</div>
     </div></div>
   </div>
   {% if puede_ver_finanzas %}
   <div class="col-md-3">
     <div class="card shadow-sm border-0"><div class="card-body">
       <div class="text-muted small">Utilidad Real</div>
-      <div class="fs-5 fw-bold">${{ rentabilidad.utilidad_real|floatformat:0 }}</div>
+      <div class="fs-5 fw-bold">{{ rentabilidad.utilidad_real|cop }}</div>
     </div></div>
   </div>
   <div class="col-md-3">
@@ -57,29 +79,78 @@
 {% endif %}
 
 <div class="row g-4">
-  <div class="col-lg-7">
+  <div class="col-lg-{% if puede_editar_items %}8{% else %}12{% endif %}">
     <div class="card shadow-sm border-0 mb-4">
-      <div class="card-header bg-white fw-semibold">Ítems / Piezas de la Orden</div>
+      <div class="card-header bg-white fw-semibold d-flex justify-content-between align-items-center">
+        <span>Ítems / Piezas de la Orden (Control de Fabricación vs. Oferta)</span>
+        <span class="small text-muted fw-normal">{{ items|length }} ítems</span>
+      </div>
       <div class="table-responsive">
         <table class="table table-sm table-hover align-middle mb-0">
           <thead class="table-light">
             <tr>
               <th>Código</th>
               <th>Producto Terminado</th>
-              <th class="text-end">Cantidad</th>
+              <th class="text-end">Ofertada</th>
+              <th class="text-end">Fabricada</th>
+              <th class="text-end">Pendiente</th>
+              <th class="text-end">Avance</th>
               {% if not es_almacen %}<th class="text-end">Costo Unit. BOM</th><th class="text-end">Subtotal</th>{% endif %}
+              {% if puede_reportar_produccion %}<th class="text-end">Producción</th>{% endif %}
             </tr>
           </thead>
           <tbody>
             {% for it in items %}
             <tr>
               <td class="fw-semibold">{{ it.producto.codigo_nuevo }}</td>
-              <td>{{ it.producto.descripcion }}</td>
-              <td class="text-end">{{ it.cantidad_ofertada }}</td>
-              {% if not es_almacen %}<td class="text-end">${{ it.costo_unitario_bom|floatformat:0 }}</td><td class="text-end">${{ it.costo_total_linea|floatformat:0 }}</td>{% endif %}
+              <td>
+                <div class="d-flex align-items-center justify-content-between gap-2">
+                  <span>
+                    {{ it.producto.descripcion }}
+                    {% if it.cantidad_excedente > 0 %}
+                      <span class="badge bg-warning text-dark ms-1" title="Sobreproducción confirmada">+{{ it.cantidad_excedente|floatformat:2 }} exc.</span>
+                    {% endif %}
+                  </span>
+                  {% if it.producto.tiene_plano %}
+                    <button type="button"
+                            class="btn btn-outline-info btn-sm py-0 px-2 text-nowrap btn-ver-plano"
+                            data-plano-url="{% url 'core:material_ver_plano' it.producto.pk %}"
+                            data-plano-titulo="{{ it.producto.codigo_nuevo }} — {{ it.producto.descripcion }}"
+                            data-plano-version="{{ it.producto.version_plano }}"
+                            data-plano-tipo="{{ it.producto.tipo_plano }}">
+                      <i class="bi bi-file-earmark-ruled me-1"></i>Ver Plano{% if it.producto.version_plano %} ({{ it.producto.version_plano }}){% endif %}
+                    </button>
+                  {% endif %}
+                </div>
+              </td>
+              <td class="text-end">{{ it.cantidad_ofertada|floatformat:2 }}</td>
+              <td class="text-end fw-semibold text-primary">{{ it.cantidad_fabricada|floatformat:2 }}</td>
+              <td class="text-end fw-bold {% if it.cantidad_pendiente > 0 %}text-warning-emphasis{% else %}text-success{% endif %}">{{ it.cantidad_pendiente|floatformat:2 }}</td>
+              <td class="text-end small">
+                <span class="badge {% if it.cantidad_pendiente == 0 %}bg-success{% elif it.cantidad_fabricada > 0 %}bg-info text-dark{% else %}bg-light text-dark border{% endif %}">
+                  {{ it.porcentaje_avance|floatformat:0 }}%
+                </span>
+              </td>
+              {% if not es_almacen %}<td class="text-end">{{ it.costo_unitario_bom|cop }}</td><td class="text-end">{{ it.costo_total_linea|cop }}</td>{% endif %}
+              {% if puede_reportar_produccion %}
+              <td class="text-end">
+                <button type="button"
+                        class="btn btn-outline-success btn-sm py-0 px-2 btn-reportar-prod"
+                        data-bs-toggle="modal"
+                        data-bs-target="#modalReportarProduccion"
+                        data-action="{% url 'core:orden_item_reportar_produccion' orden.pk it.pk %}"
+                        data-codigo="{{ it.producto.codigo_nuevo }}"
+                        data-desc="{{ it.producto.descripcion }}"
+                        data-ofertada="{{ it.cantidad_ofertada|stringformat:'0.2f' }}"
+                        data-fabricada="{{ it.cantidad_fabricada|stringformat:'0.2f' }}"
+                        data-pendiente="{{ it.cantidad_pendiente|stringformat:'0.2f' }}">
+                  <i class="bi bi-check2-circle me-1"></i>Reportar
+                </button>
+              </td>
+              {% endif %}
             </tr>
             {% empty %}
-            <tr><td colspan="5" class="text-center text-muted py-3">Sin ítems agregados todavía.</td></tr>
+            <tr><td colspan="9" class="text-center text-muted py-3">Sin ítems agregados todavía.</td></tr>
             {% endfor %}
           </tbody>
         </table>
@@ -87,7 +158,33 @@
     </div>
 
     <div class="card shadow-sm border-0 mb-4">
-      <div class="card-header bg-white fw-semibold">Explosión de Materiales (BOM vs. Saldo Kardex)</div>
+      <div class="card-header bg-white fw-semibold d-flex justify-content-between align-items-center">
+        <span>Explosión de Materiales (BOM Snapshot vs. Saldo Kardex)</span>
+        <a href="{% url 'core:retal_list' %}?estado=DISPONIBLE" class="small text-decoration-none">Retales disponibles →</a>
+      </div>
+      {% if alertas_retales %}
+      <div class="alert alert-info rounded-0 border-0 border-bottom mb-0 py-2 px-3 small">
+        <div class="fw-semibold mb-1"><i class="bi bi-scissors me-1"></i>Retales DISPONIBLES sugeridos antes de consumir material nuevo de bodega:</div>
+        {% for al in alertas_retales %}
+        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 py-1 border-top">
+          <span>
+            <strong>{{ al.insumo.codigo_nuevo }}</strong> (req. {{ al.requerido }} {{ al.insumo.unidad_consumo_efectiva }}) →
+            Mejor retal: <span class="badge bg-success">{{ al.mejor_retal.codigo_retal }}</span>
+            ({{ al.mejor_retal.medida_disponible|floatformat:2 }} {{ al.mejor_retal.unidad_consumo }}, orig. {{ al.mejor_retal.orden_origen.codigo_op }})
+            {% if al.cubre_completo %}<span class="badge bg-info text-dark">Cubre completo</span>{% endif %}
+          </span>
+          {% if puede_asignar_retal %}
+          <form method="post" action="{% url 'core:retal_asignar' al.mejor_retal.pk %}" class="d-inline">
+            {% csrf_token %}
+            <input type="hidden" name="orden_destino" value="{{ orden.pk }}">
+            <input type="hidden" name="next" value="{{ request.path }}">
+            <button type="submit" class="btn btn-outline-success btn-sm py-0 px-2">Asignar Retal a esta OP</button>
+          </form>
+          {% endif %}
+        </div>
+        {% endfor %}
+      </div>
+      {% endif %}
       <div class="table-responsive">
         <table class="table table-sm table-hover align-middle mb-0">
           <thead class="table-light">
@@ -97,7 +194,19 @@
             {% for r in explosion_bom %}
             <tr class="{% if r.faltante > 0 %}table-warning{% endif %}">
               <td class="fw-semibold">{{ r.insumo.codigo_nuevo }}</td>
-              <td>{{ r.insumo.descripcion }}</td>
+              <td>
+                {{ r.insumo.descripcion }}
+                {% if r.insumo.tiene_plano %}
+                  <button type="button"
+                          class="btn btn-outline-info btn-sm py-0 px-1 ms-1 btn-ver-plano"
+                          data-plano-url="{% url 'core:material_ver_plano' r.insumo.pk %}"
+                          data-plano-titulo="{{ r.insumo.codigo_nuevo }} — {{ r.insumo.descripcion }}"
+                          data-plano-version="{{ r.insumo.version_plano }}"
+                          data-plano-tipo="{{ r.insumo.tipo_plano }}">
+                    <i class="bi bi-file-earmark-ruled me-1"></i>Ver Plano
+                  </button>
+                {% endif %}
+              </td>
               <td class="text-end">{{ r.requerido }} {{ r.insumo.unidad_medida }}</td>
               <td class="text-end">{{ r.saldo_actual }}</td>
               <td class="text-end fw-bold {% if r.faltante > 0 %}text-danger{% else %}text-success{% endif %}">{{ r.faltante }}</td>
@@ -108,6 +217,74 @@
             {% endfor %}
           </tbody>
         </table>
+      </div>
+    </div>
+
+    <div class="card shadow-sm border-0 mb-4">
+      <div class="card-header bg-white fw-semibold d-flex justify-content-between align-items-center">
+        <span><i class="bi bi-clock-history me-1 text-secondary"></i>Trazabilidad de Cambios en BOM y Reportes de Producción</span>
+        <span class="small text-muted fw-normal">{{ historial_cambios_bom|length }} cambios · {{ reportes_produccion_op|length }} reportes</span>
+      </div>
+      <div class="card-body">
+        <h6 class="small fw-bold text-uppercase text-muted">Reportes de Producción Terminada ({{ reportes_produccion_op|length }})</h6>
+        <div class="table-responsive mb-3">
+          <table class="table table-sm table-striped align-middle mb-0 small">
+            <thead class="table-light">
+              <tr><th>Fecha</th><th>Pieza</th><th class="text-end">Cant. Reportada</th><th>Estado</th><th>Usuario</th><th>Observaciones / Justificación</th></tr>
+            </thead>
+            <tbody>
+              {% for rp in reportes_produccion_op %}
+              <tr>
+                <td class="text-nowrap">{{ rp.fecha_reporte }}</td>
+                <td class="fw-semibold">{{ rp.item_orden.producto.codigo_nuevo }}</td>
+                <td class="text-end fw-bold text-success">+{{ rp.cantidad_reportada|floatformat:2 }}</td>
+                <td>
+                  {% if rp.es_sobreproduccion_confirmada %}
+                    <span class="badge bg-warning text-dark">Sobreproducción Confirmada</span>
+                  {% else %}
+                    <span class="badge bg-success-subtle text-success border">Conforme Oferta</span>
+                  {% endif %}
+                </td>
+                <td>{{ rp.registrado_por.username }}</td>
+                <td class="text-muted">
+                  {% if rp.justificacion_sobreproduccion %}<strong>Justif.:</strong> {{ rp.justificacion_sobreproduccion }}{% endif %}
+                  {% if rp.observaciones %}{% if rp.justificacion_sobreproduccion %} · {% endif %}{{ rp.observaciones }}{% endif %}
+                  {% if not rp.justificacion_sobreproduccion and not rp.observaciones %}-{% endif %}
+                </td>
+              </tr>
+              {% empty %}
+              <tr><td colspan="6" class="text-center text-muted py-2">Sin reportes de fabricación terminada todavía.</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+
+        <h6 class="small fw-bold text-uppercase text-muted">Historial de Modificaciones del BOM de la OP ({{ historial_cambios_bom|length }})</h6>
+        <div class="table-responsive">
+          <table class="table table-sm table-striped align-middle mb-0 small">
+            <thead class="table-light">
+              <tr><th>Fecha</th><th>Tipo</th><th>Pieza</th><th class="text-end">Antes</th><th class="text-end">Después</th><th>Motivo / Origen</th><th>Usuario</th></tr>
+            </thead>
+            <tbody>
+              {% for h in historial_cambios_bom %}
+              <tr>
+                <td class="text-nowrap">{{ h.creado_en|date:"Y-m-d H:i" }}</td>
+                <td><span class="badge bg-light text-dark border">{{ h.get_tipo_cambio_display }}</span></td>
+                <td class="fw-semibold">{{ h.producto.codigo_nuevo }}</td>
+                <td class="text-end">{{ h.cantidad_anterior|floatformat:2 }}</td>
+                <td class="text-end fw-semibold">{{ h.cantidad_nueva|floatformat:2 }}</td>
+                <td>
+                  {{ h.motivo }}
+                  {% if h.conjunto_origen %}<span class="badge bg-success-subtle text-success border ms-1">{{ h.conjunto_origen.codigo }}</span>{% endif %}
+                </td>
+                <td>{{ h.registrado_por.username }}</td>
+              </tr>
+              {% empty %}
+              <tr><td colspan="7" class="text-center text-muted py-2">Sin modificaciones registradas aún.</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
       </div>
     </div>
 
@@ -145,13 +322,13 @@
         <h6 class="small fw-bold text-uppercase text-muted">Traslados Contables & Fletes Prorrateados</h6>
         <div class="small">
           {% for tr in traslados_sal %}
-            <div class="text-success">− Saliente a {{ tr.orden_destino.codigo_op }}: {{ tr.descripcion }} (−${{ tr.costo_total|floatformat:0 }})</div>
+            <div class="text-success">− Saliente a {{ tr.orden_destino.codigo_op }}: {{ tr.descripcion }} (−{{ tr.costo_total|cop }})</div>
           {% endfor %}
           {% for tr in traslados_ent %}
-            <div class="text-danger">+ Entrante desde {{ tr.orden_origen.codigo_op }}: {{ tr.descripcion }} (+${{ tr.costo_total|floatformat:0 }})</div>
+            <div class="text-danger">+ Entrante desde {{ tr.orden_origen.codigo_op }}: {{ tr.descripcion }} (+{{ tr.costo_total|cop }})</div>
           {% endfor %}
           {% for pf in prorrateos_op %}
-            <div class="text-primary">🚚 Flete {{ pf.viaje.fecha_viaje }} ({{ pf.porcentaje_asignado }}%): ${{ pf.monto_asignado|floatformat:0 }} {% if pf.viaje.es_urgencia_facturable_cliente %}<span class="badge bg-info text-dark">Facturable cliente</span>{% endif %}</div>
+            <div class="text-primary">🚚 Flete {{ pf.viaje.fecha_viaje }} ({{ pf.porcentaje_asignado }}%): {{ pf.monto_asignado|cop }} {% if pf.viaje.es_urgencia_facturable_cliente %}<span class="badge bg-info text-dark">Facturable cliente</span>{% endif %}</div>
           {% endfor %}
         </div>
         {% endif %}
@@ -159,20 +336,20 @@
         <h6 class="small fw-bold text-uppercase text-muted mt-3">Planta, Terceros, Contratistas y No Calidad</h6>
         <div class="small">
           {% for a in asignaciones_op %}
-            <div>⚙️ Taller: {{ a.maquina.codigo_maquina }} ({{ a.operario.nombre_completo }}) · {{ a.horas_invertidas }}h · <span class="badge bg-light text-dark border">{{ a.get_estado_tarea_display }}</span>{% if not es_almacen %} — ${{ a.costo_total_asignacion|floatformat:0 }}{% endif %}</div>
+            <div>⚙️ Taller: {{ a.maquina.codigo_maquina }} ({{ a.operario.nombre_completo }}){% if a.item_orden %} · <strong>{{ a.item_orden.producto.codigo_nuevo }}</strong>{% endif %} · {{ a.horas_invertidas }}h · <span class="badge bg-light text-dark border">{{ a.get_estado_tarea_display }}</span>{% if not es_almacen %} — {{ a.costo_total_asignacion|cop }}{% endif %}</div>
           {% endfor %}
           {% for se in servicios_ext_op %}
-            <div>🧪 {{ se.get_tipo_proceso_display }} ({{ se.numero_remision_tercero }}) — {{ se.estado }}{% if not es_almacen %} · ${{ se.costo_total|floatformat:0 }}{% endif %}</div>
+            <div>🧪 {{ se.get_tipo_proceso_display }} ({{ se.numero_remision_tercero }}) — {{ se.estado }}{% if not es_almacen %} · {{ se.costo_total|cop }}{% endif %}</div>
           {% endfor %}
           {% for rc in remisiones_contr_op %}
             <div>🔧 Herramientas Contratista <a href="{% url 'core:remision_contratista_detail' rc.pk %}">{{ rc.numero_remision }}</a> ({{ rc.contratista.nombre_razon_social }}) — <span class="badge bg-info text-dark">{{ rc.get_estado_display }}</span></div>
           {% endfor %}
           {% if not es_almacen %}
             {% for cm in costos_montaje_op %}
-              <div>🏗️ Montaje ({{ cm.contratista.nombre_razon_social }}): {{ cm.concepto }} — <strong>${{ cm.costo_mano_obra|floatformat:0 }}</strong></div>
+              <div>🏗️ Montaje ({{ cm.contratista.nombre_razon_social }}): {{ cm.concepto }} — <strong>{{ cm.costo_mano_obra|cop }}</strong></div>
             {% endfor %}
             {% for rn in reclamos_op %}
-              <div class="text-danger">⚠️ No Calidad #{{ rn.pk }}: {{ rn.descripcion_defecto|truncatechars:60 }} — <strong>${{ rn.costo_total_reproceso|floatformat:0 }}</strong></div>
+              <div class="text-danger">⚠️ No Calidad #{{ rn.pk }}: {{ rn.descripcion_defecto|truncatechars:60 }} — <strong>{{ rn.costo_total_reproceso|cop }}</strong></div>
             {% endfor %}
           {% endif %}
         </div>
@@ -181,9 +358,9 @@
   </div>
 
   {% if puede_editar_items %}
-  <div class="col-lg-5">
+  <div class="col-lg-4">
     <div class="card shadow-sm border-0">
-      <div class="card-header bg-white fw-semibold">Agregar Producto Terminado a la OP</div>
+      <div class="card-header bg-white fw-semibold">Agregar Producto Terminado a la OP (Solo Admin)</div>
       <div class="card-body">
         <form method="post" novalidate>
           {% csrf_token %}
@@ -202,4 +379,119 @@
   </div>
   {% endif %}
 </div>
+
+{% if puede_reportar_produccion %}
+<div class="modal fade" id="modalReportarProduccion" tabindex="-1" aria-labelledby="modalReportarProduccionLabel" aria-hidden="true">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <form method="post" id="formReportarProduccion" action="">
+        {% csrf_token %}
+        <div class="modal-header">
+          <h6 class="modal-title fw-bold" id="modalReportarProduccionLabel">Reportar Producción Terminada</h6>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+        </div>
+        <div class="modal-body">
+          <div class="alert alert-light border py-2 small mb-3">
+            <div class="fw-bold" id="rp-item-titulo"></div>
+            <div class="text-muted mt-1">
+              Ofertado: <strong id="rp-ofertada">0</strong> ·
+              Fabricado: <strong id="rp-fabricada" class="text-primary">0</strong> ·
+              Pendiente: <strong id="rp-pendiente" class="text-success">0</strong>
+            </div>
+          </div>
+
+          <div class="row g-2 mb-2">
+            <div class="col-6">
+              <label class="form-label small fw-semibold" for="id_rp_cantidad">Cantidad Terminada</label>
+              <input type="number" step="0.01" min="0.01" name="cantidad_reportada" id="id_rp_cantidad" class="form-control form-control-sm" required>
+            </div>
+            <div class="col-6">
+              <label class="form-label small fw-semibold" for="id_rp_fecha">Fecha de Reporte</label>
+              <input type="date" name="fecha_reporte" id="id_rp_fecha" value="{{ hoy_iso }}" class="form-control form-control-sm" required>
+            </div>
+          </div>
+
+          {% if asignaciones_op %}
+          <div class="mb-2">
+            <label class="form-label small fw-semibold" for="id_rp_asig">Asignación de Planta Asociada (opcional)</label>
+            <select name="asignacion_planta" id="id_rp_asig" class="form-select form-select-sm">
+              <option value="">-- Ninguna --</option>
+              {% for a in asignaciones_op %}
+                <option value="{{ a.pk }}">#{{ a.pk }} · {{ a.fecha_trabajo }} · {{ a.maquina.codigo_maquina }} ({{ a.operario.nombre_completo }})</option>
+              {% endfor %}
+            </select>
+          </div>
+          {% endif %}
+
+          <div class="mb-2">
+            <label class="form-label small fw-semibold" for="id_rp_obs">Observaciones</label>
+            <textarea name="observaciones" id="id_rp_obs" rows="2" class="form-control form-control-sm" placeholder="Lote, turno o notas de calidad..."></textarea>
+          </div>
+
+          <div id="rp-alerta-sobreproduccion" class="alert alert-warning py-2 small d-none">
+            <div class="fw-semibold mb-1"><i class="bi bi-exclamation-triangle-fill me-1"></i>Alerta de Sobreproducción</div>
+            <div class="mb-2">La cantidad ingresada supera el saldo pendiente de la oferta. Para continuar debes confirmarlo explícitamente:</div>
+            <div class="form-check mb-2">
+              <input class="form-check-input" type="checkbox" name="confirmar_sobreproduccion" id="id_rp_confirmar_sobre">
+              <label class="form-check-label fw-semibold" for="id_rp_confirmar_sobre">Confirmo que esta sobreproducción es intencional</label>
+            </div>
+            <input type="text" maxlength="250" name="justificacion_sobreproduccion" id="id_rp_justif_sobre" class="form-control form-control-sm" placeholder="Justificación obligatoria de la sobreproducción...">
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-light border btn-sm" data-bs-dismiss="modal">Cancelar</button>
+          <button type="submit" class="btn btn-success btn-sm">Guardar Reporte de Producción</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+  const form = document.getElementById("formReportarProduccion");
+  const tituloEl = document.getElementById("rp-item-titulo");
+  const ofEl = document.getElementById("rp-ofertada");
+  const fabEl = document.getElementById("rp-fabricada");
+  const pendEl = document.getElementById("rp-pendiente");
+  const cantInp = document.getElementById("id_rp_cantidad");
+  const alertaSobre = document.getElementById("rp-alerta-sobreproduccion");
+  const chkSobre = document.getElementById("id_rp_confirmar_sobre");
+  const justifSobre = document.getElementById("id_rp_justif_sobre");
+  let saldoPendiente = 0;
+
+  function evaluarSobreproduccion() {
+    const val = parseFloat(String(cantInp.value || "0").replace(",", ".")) || 0;
+    const excede = val > saldoPendiente + 0.0001;
+    if (excede) {
+      alertaSobre.classList.remove("d-none");
+      justifSobre.required = true;
+    } else {
+      alertaSobre.classList.add("d-none");
+      chkSobre.checked = false;
+      justifSobre.required = false;
+    }
+  }
+
+  document.querySelectorAll(".btn-reportar-prod").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      form.action = btn.dataset.action;
+      tituloEl.textContent = `${btn.dataset.codigo} — ${btn.dataset.desc}`;
+      ofEl.textContent = btn.dataset.ofertada;
+      fabEl.textContent = btn.dataset.fabricada;
+      pendEl.textContent = btn.dataset.pendiente;
+      saldoPendiente = parseFloat(btn.dataset.pendiente) || 0;
+      cantInp.value = saldoPendiente > 0 ? btn.dataset.pendiente : "";
+      chkSobre.checked = false;
+      justifSobre.value = "";
+      evaluarSobreproduccion();
+    });
+  });
+
+  if (cantInp) {
+    cantInp.addEventListener("input", evaluarSobreproduccion);
+  }
+});
+</script>
+{% endif %}
 {% endblock %}

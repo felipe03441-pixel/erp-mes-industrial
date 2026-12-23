@@ -121,6 +121,13 @@ class OrdenProduccionForm(BootstrapFormMixin, forms.ModelForm):
 
 
 class ItemOrdenProduccionForm(BootstrapFormMixin, forms.ModelForm):
+    motivo = forms.CharField(
+        max_length=250,
+        required=False,
+        label="Motivo de adición (trazabilidad)",
+        help_text="Opcional al crear; recomendado si modificas una orden en curso.",
+    )
+
     class Meta:
         model = ItemOrdenProduccion
         fields = ["producto", "cantidad_ofertada", "costo_unitario_bom"]

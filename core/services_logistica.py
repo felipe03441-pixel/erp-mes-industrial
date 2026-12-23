@@ -6,17 +6,28 @@ from django.utils import timezone
 
 from .models import (
     CatalogoMaterial,
+    Conjunto,
     DetalleRemisionDespacho,
+    HistorialCambioItemOrden,
+    ItemOrdenProduccion,
     MovimientoInventario,
     NovedadDespacho,
     OrdenProduccion,
     ProrrateoFlete,
     RemisionDespacho,
+    RetalMaterial,
     TrasladoOrden,
     UbicacionDestino,
     ViajeFlete,
 )
-from .services import registrar_auditoria, registrar_movimiento_kardex
+from .services import (
+    obtener_costo_unitario_bom_producto,
+    precargar_despiece_item_orden,
+    registrar_auditoria,
+    registrar_movimiento_kardex,
+)
+from .services_retales import asignar_retal_a_orden
+from .templatetags.moneda import formatear_cop
 
 
 def _remision_tiene_pendientes(remision: RemisionDespacho) -> bool:
@@ -377,7 +388,7 @@ def _validar_y_normalizar_prorrateos(
         suma_monto = sum((Decimal(f["monto_asignado"]) for f in filas), Decimal("0.00")).quantize(Decimal("0.01"))
         if suma_monto != valor_total:
             raise ValidationError(
-                f"La suma de montos asignados (${suma_monto:,.2f}) debe ser igual al valor total del viaje (${valor_total:,.2f})."
+                f"La suma de montos asignados ({formatear_cop(suma_monto)}) debe ser igual al valor total del viaje ({formatear_cop(valor_total)})."
             )
         for f in filas:
             monto = Decimal(f["monto_asignado"]).quantize(Decimal("0.01"))
@@ -406,7 +417,7 @@ def _verificar_alertas_tope_flete(ordenes: list[OrdenProduccion]) -> list[str]:
             )
             if acum > tope:
                 alertas.append(
-                    f"Alerta presupuestal en {op.codigo_op}: flete acumulado ${acum:,.0f} supera el tope ofertado (${tope:,.0f})."
+                    f"Alerta presupuestal en {op.codigo_op}: flete acumulado {formatear_cop(acum)} supera el tope ofertado ({formatear_cop(tope)})."
                 )
     return alertas
 
@@ -454,3 +465,399 @@ def guardar_viaje_con_prorrateo(
         },
     )
     return viaje, alertas
+
+
+ESTADOS_OP_BLOQUEADOS_TRASLADO = (
+    OrdenProduccion.Estado.CERRADA,
+    OrdenProduccion.Estado.ANULADA,
+)
+
+
+def _validar_ordenes_traslado(orden_origen: OrdenProduccion, orden_destino: OrdenProduccion) -> None:
+    if orden_origen.pk == orden_destino.pk:
+        raise ValidationError("La orden origen y la orden destino del traslado deben ser distintas.")
+    if orden_origen.estado in ESTADOS_OP_BLOQUEADOS_TRASLADO:
+        raise ValidationError(
+            f"La orden origen {orden_origen.codigo_op} está '{orden_origen.get_estado_display()}'."
+        )
+    if orden_destino.estado in ESTADOS_OP_BLOQUEADOS_TRASLADO:
+        raise ValidationError(
+            f"La orden destino {orden_destino.codigo_op} está '{orden_destino.get_estado_display()}'."
+        )
+
+
+@transaction.atomic
+def trasladar_materia_prima_entre_ordenes(
+    *,
+    fecha_traslado,
+    orden_origen: OrdenProduccion,
+    orden_destino: OrdenProduccion,
+    material: CatalogoMaterial,
+    cantidad: Decimal,
+    registrado_por,
+    costo_unitario: Decimal | None = None,
+    remision_origen: RemisionDespacho | None = None,
+    descripcion: str = "",
+    observaciones: str = "",
+) -> TrasladoOrden:
+    """Traslada costo de materia prima asignada entre dos órdenes activas sin duplicar salidas en Kardex."""
+    _validar_ordenes_traslado(orden_origen, orden_destino)
+    qty = Decimal(cantidad).quantize(Decimal("0.01"))
+    if qty <= Decimal("0.00"):
+        raise ValidationError("La cantidad trasladada debe ser mayor a 0.")
+
+    costo_u = (
+        Decimal(costo_unitario).quantize(Decimal("0.01"))
+        if costo_unitario is not None and Decimal(costo_unitario) > Decimal("0")
+        else material.costo_unitario_consumo
+    )
+    costo_total = (qty * costo_u).quantize(Decimal("0.01"))
+    if costo_total <= Decimal("0.00"):
+        raise ValidationError("El costo total del traslado de materia prima debe ser mayor a $0.")
+
+    tr = TrasladoOrden(
+        fecha_traslado=fecha_traslado,
+        remision_origen=remision_origen,
+        orden_origen=orden_origen,
+        orden_destino=orden_destino,
+        material=material,
+        tipo_costo=TrasladoOrden.TipoCosto.PIEZAS,
+        categoria_traslado=TrasladoOrden.CategoriaTraslado.MATERIA_PRIMA,
+        descripcion=(descripcion or "").strip() or f"Traslado MP {material.codigo_nuevo} ({material.descripcion})"[:200],
+        cantidad=qty,
+        costo_unitario=costo_u,
+        costo_total=costo_total,
+        afecta_items_orden=False,
+        registrado_por=registrado_por,
+        observaciones=(observaciones or "").strip(),
+    )
+    tr.full_clean()
+    tr.save()
+
+    registrar_auditoria(
+        usuario=registrado_por,
+        modulo="LOGISTICA",
+        accion="TRASLADO_MATERIA_PRIMA",
+        entidad="TrasladoOrden",
+        objeto_id=tr.pk,
+        detalle={
+            "origen": orden_origen.codigo_op,
+            "destino": orden_destino.codigo_op,
+            "material": material.codigo_nuevo,
+            "cantidad": str(qty),
+            "costo_total": str(tr.costo_total),
+        },
+    )
+    return tr
+
+
+@transaction.atomic
+def trasladar_retal_entre_ordenes(
+    *,
+    fecha_traslado,
+    retal: RetalMaterial,
+    orden_destino: OrdenProduccion,
+    registrado_por,
+    observaciones: str = "",
+) -> TrasladoOrden:
+    """
+    Traslada un RetalMaterial DISPONIBLE hacia una orden destino:
+    - Asigna el retal a orden_destino (sin salida adicional en Kardex).
+    - Deja registro en TrasladoOrden con afecta_items_orden=True (sin doble ajuste contable).
+    """
+    retal_lock = RetalMaterial.objects.select_for_update().select_related("orden_origen", "material").get(pk=retal.pk)
+    _validar_ordenes_traslado(retal_lock.orden_origen, orden_destino)
+    medida = retal_lock.medida_disponible.quantize(Decimal("0.01"))
+    if medida <= Decimal("0.00"):
+        raise ValidationError("El retal no tiene medida disponible para trasladar.")
+
+    costo_total = retal_lock.costo_proporcional
+    if costo_total <= Decimal("0.00"):
+        costo_total = (retal_lock.medida_disponible * retal_lock.material.costo_unitario_consumo).quantize(Decimal("0.01"))
+    if costo_total <= Decimal("0.00"):
+        raise ValidationError("El retal no tiene un costo proporcional positivo para registrar traslado.")
+
+    costo_u = (costo_total / medida).quantize(Decimal("0.01"))
+    asignar_retal_a_orden(
+        retal=retal_lock,
+        orden_destino=orden_destino,
+        usuario=registrado_por,
+        observaciones=observaciones,
+    )
+
+    tr = TrasladoOrden(
+        fecha_traslado=fecha_traslado,
+        remision_origen=None,
+        orden_origen=retal_lock.orden_origen,
+        orden_destino=orden_destino,
+        material=retal_lock.material,
+        tipo_costo=TrasladoOrden.TipoCosto.PIEZAS,
+        categoria_traslado=TrasladoOrden.CategoriaTraslado.RETAL,
+        retal=retal_lock,
+        descripcion=f"Traslado Retal {retal_lock.codigo_retal} ({retal_lock.material.codigo_nuevo})"[:200],
+        cantidad=medida,
+        costo_unitario=costo_u,
+        costo_total=costo_total,
+        afecta_items_orden=True,
+        registrado_por=registrado_por,
+        observaciones=(observaciones or "").strip(),
+    )
+    tr.full_clean()
+    tr.save()
+
+    registrar_auditoria(
+        usuario=registrado_por,
+        modulo="LOGISTICA",
+        accion="TRASLADO_RETAL",
+        entidad="TrasladoOrden",
+        objeto_id=tr.pk,
+        detalle={
+            "retal": retal_lock.codigo_retal,
+            "origen": retal_lock.orden_origen.codigo_op,
+            "destino": orden_destino.codigo_op,
+            "medida": str(medida),
+            "costo_total": str(costo_total),
+        },
+    )
+    return tr
+
+
+@transaction.atomic
+def trasladar_pieza_entre_ordenes(
+    *,
+    fecha_traslado,
+    item_origen: ItemOrdenProduccion,
+    orden_destino: OrdenProduccion,
+    cantidad: Decimal,
+    registrado_por,
+    cantidad_fabricada_a_trasladar: Decimal = Decimal("0.00"),
+    conjunto_origen: Conjunto | None = None,
+    remision_origen: RemisionDespacho | None = None,
+    observaciones: str = "",
+) -> TrasladoOrden:
+    """
+    Traslada piezas (pendientes o ya fabricadas) desde un ItemOrdenProduccion de la orden origen
+    hacia la orden destino:
+    - Resta cantidad_ofertada (y cantidad_fabricada si aplica) y costo de la orden origen.
+    - Suma cantidad_ofertada (y cantidad_fabricada si aplica) y costo en la orden destino.
+    - Deja trazabilidad en TrasladoOrden, HistorialCambioItemOrden (ambas OP) y AuditLog.
+    - NO genera movimientos de Kardex (efecto físico en bodega = 0) ni duplica ajustes en rentabilidad.
+    """
+    it_orig = (
+        ItemOrdenProduccion.objects.select_for_update()
+        .select_related("orden", "producto")
+        .get(pk=item_origen.pk)
+    )
+    orden_origen = it_orig.orden
+    _validar_ordenes_traslado(orden_origen, orden_destino)
+
+    qty = Decimal(cantidad).quantize(Decimal("0.01"))
+    qty_fab = Decimal(cantidad_fabricada_a_trasladar or Decimal("0.00")).quantize(Decimal("0.01"))
+
+    if qty <= Decimal("0.00"):
+        raise ValidationError("La cantidad de piezas a trasladar debe ser mayor a 0.")
+    if qty > it_orig.cantidad_ofertada:
+        raise ValidationError(
+            f"No hay suficiente cantidad ofertada de {it_orig.producto.codigo_nuevo} en {orden_origen.codigo_op} "
+            f"(disponible: {it_orig.cantidad_ofertada}, solicitado: {qty})."
+        )
+    if qty_fab < Decimal("0.00") or qty_fab > qty:
+        raise ValidationError("La cantidad fabricada a trasladar debe estar entre 0 y la cantidad total trasladada.")
+    if qty_fab > it_orig.cantidad_fabricada:
+        raise ValidationError(
+            f"La orden {orden_origen.codigo_op} solo tiene {it_orig.cantidad_fabricada} unidades fabricadas "
+            f"de {it_orig.producto.codigo_nuevo} (solicitadas: {qty_fab})."
+        )
+
+    nueva_ofertada_origen = (it_orig.cantidad_ofertada - qty).quantize(Decimal("0.01"))
+    nueva_fabricada_origen = (it_orig.cantidad_fabricada - qty_fab).quantize(Decimal("0.01"))
+    if nueva_ofertada_origen == Decimal("0.00") and nueva_fabricada_origen > Decimal("0.00"):
+        raise ValidationError(
+            "Al trasladar el 100 % de la oferta de una pieza debes incluir también las unidades ya fabricadas."
+        )
+
+    costo_u = it_orig.costo_unitario_bom
+    if costo_u <= Decimal("0.00"):
+        costo_u = obtener_costo_unitario_bom_producto(it_orig.producto)
+    costo_total = (qty * costo_u).quantize(Decimal("0.01"))
+    if costo_total <= Decimal("0.00"):
+        raise ValidationError(
+            f"El ítem {it_orig.producto.codigo_nuevo} requiere un costo unitario mayor a $0 para trasladarse."
+        )
+
+    # Destino: crear o acumular
+    it_dest = (
+        ItemOrdenProduccion.objects.select_for_update()
+        .filter(orden=orden_destino, producto=it_orig.producto)
+        .first()
+    )
+    if it_dest:
+        cant_dest_antes = it_dest.cantidad_ofertada
+        it_dest.cantidad_ofertada = (it_dest.cantidad_ofertada + qty).quantize(Decimal("0.01"))
+        it_dest.cantidad_fabricada = (it_dest.cantidad_fabricada + qty_fab).quantize(Decimal("0.01"))
+        if it_dest.costo_unitario_bom <= Decimal("0.00"):
+            it_dest.costo_unitario_bom = costo_u
+        it_dest.full_clean()
+        it_dest.save()
+    else:
+        cant_dest_antes = Decimal("0.00")
+        it_dest = ItemOrdenProduccion(
+            orden=orden_destino,
+            producto=it_orig.producto,
+            cantidad_ofertada=qty,
+            cantidad_fabricada=qty_fab,
+            costo_unitario_bom=costo_u,
+        )
+        it_dest.full_clean()
+        it_dest.save()
+        precargar_despiece_item_orden(it_dest)
+
+    # Origen: restar o eliminar limpiamente (reasignando reportes históricos si se traslada 100 %)
+    cant_orig_antes = it_orig.cantidad_ofertada
+    item_orig_ref = it_orig
+    if nueva_ofertada_origen > Decimal("0.00"):
+        it_orig.cantidad_ofertada = nueva_ofertada_origen
+        it_orig.cantidad_fabricada = nueva_fabricada_origen
+        it_orig.full_clean()
+        it_orig.save()
+        tipo_hist_orig = HistorialCambioItemOrden.TipoCambio.CANTIDAD_AJUSTADA
+    else:
+        if it_orig.reportes_produccion.exists():
+            it_orig.reportes_produccion.update(item_orden=it_dest)
+        it_orig.delete()
+        item_orig_ref = None
+        tipo_hist_orig = HistorialCambioItemOrden.TipoCambio.ELIMINADO
+
+    motivo_base = (observaciones or "").strip()
+    obs_fab = f" (incluye {qty_fab} fabricadas)" if qty_fab > Decimal("0.00") else ""
+    motivo_orig = f"Traslado saliente a {orden_destino.codigo_op}{obs_fab}. {motivo_base}".strip()[:250]
+    motivo_dest = f"Traslado entrante desde {orden_origen.codigo_op}{obs_fab}. {motivo_base}".strip()[:250]
+
+    HistorialCambioItemOrden.objects.create(
+        orden=orden_origen,
+        item=item_orig_ref,
+        producto=it_dest.producto,
+        conjunto_origen=conjunto_origen,
+        tipo_cambio=tipo_hist_orig,
+        cantidad_anterior=cant_orig_antes,
+        cantidad_nueva=nueva_ofertada_origen,
+        motivo=motivo_orig,
+        registrado_por=registrado_por,
+    )
+    HistorialCambioItemOrden.objects.create(
+        orden=orden_destino,
+        item=it_dest,
+        producto=it_dest.producto,
+        conjunto_origen=conjunto_origen,
+        tipo_cambio=(
+            HistorialCambioItemOrden.TipoCambio.AGREGADO
+            if cant_dest_antes == Decimal("0.00")
+            else HistorialCambioItemOrden.TipoCambio.CANTIDAD_AJUSTADA
+        ),
+        cantidad_anterior=cant_dest_antes,
+        cantidad_nueva=it_dest.cantidad_ofertada,
+        motivo=motivo_dest,
+        registrado_por=registrado_por,
+    )
+
+    if conjunto_origen is not None:
+        categoria = TrasladoOrden.CategoriaTraslado.CONJUNTO
+    elif qty_fab > Decimal("0.00"):
+        categoria = TrasladoOrden.CategoriaTraslado.PIEZA_FABRICADA
+    else:
+        categoria = TrasladoOrden.CategoriaTraslado.PIEZA_PENDIENTE
+
+    tr = TrasladoOrden(
+        fecha_traslado=fecha_traslado,
+        remision_origen=remision_origen,
+        orden_origen=orden_origen,
+        orden_destino=orden_destino,
+        material=it_dest.producto,
+        tipo_costo=TrasladoOrden.TipoCosto.PIEZAS,
+        categoria_traslado=categoria,
+        item_origen=item_orig_ref,
+        item_destino=it_dest,
+        conjunto_origen=conjunto_origen,
+        descripcion=f"Traslado {it_dest.producto.codigo_nuevo} ({qty} und{obs_fab})"[:200],
+        cantidad=qty,
+        cantidad_fabricada_trasladada=qty_fab,
+        costo_unitario=costo_u,
+        costo_total=costo_total,
+        afecta_items_orden=True,
+        registrado_por=registrado_por,
+        observaciones=motivo_base,
+    )
+    tr.full_clean()
+    tr.save()
+
+    registrar_auditoria(
+        usuario=registrado_por,
+        modulo="LOGISTICA",
+        accion="TRASLADO_PIEZA_ORDEN",
+        entidad="TrasladoOrden",
+        objeto_id=tr.pk,
+        detalle={
+            "origen": orden_origen.codigo_op,
+            "destino": orden_destino.codigo_op,
+            "producto": it_dest.producto.codigo_nuevo,
+            "cantidad": str(qty),
+            "cantidad_fabricada": str(qty_fab),
+            "costo_total": str(tr.costo_total),
+            "conjunto": conjunto_origen.codigo if conjunto_origen else None,
+        },
+    )
+    return tr
+
+
+@transaction.atomic
+def trasladar_conjunto_entre_ordenes(
+    *,
+    fecha_traslado,
+    orden_origen: OrdenProduccion,
+    orden_destino: OrdenProduccion,
+    conjunto: Conjunto,
+    cantidad_kits: Decimal,
+    registrado_por,
+    incluir_fabricadas: bool = False,
+    observaciones: str = "",
+) -> list[TrasladoOrden]:
+    """
+    Traslada de forma atómica todos los componentes de un Conjunto desde orden_origen hacia orden_destino.
+    Si falta algún componente en la orden origen, hace rollback completo (todo o nada).
+    """
+    _validar_ordenes_traslado(orden_origen, orden_destino)
+    qty_kits = Decimal(cantidad_kits)
+    if qty_kits <= Decimal("0"):
+        raise ValidationError("La cantidad de conjuntos a trasladar debe ser mayor a 0.")
+
+    componentes = list(conjunto.componentes.select_related("material").order_by("material__codigo_nuevo"))
+    if not componentes:
+        raise ValidationError(f"El conjunto '{conjunto.codigo}' no tiene componentes configurados.")
+
+    traslados_creados: list[TrasladoOrden] = []
+    for comp in componentes:
+        qty_comp = ((comp.cantidad_base * qty_kits) + (comp.cantidad_fija or Decimal("0"))).quantize(Decimal("0.01"))
+        if qty_comp <= Decimal("0.00"):
+            continue
+        item_orig = ItemOrdenProduccion.objects.filter(orden=orden_origen, producto=comp.material).first()
+        if not item_orig or item_orig.cantidad_ofertada < qty_comp:
+            disponible = item_orig.cantidad_ofertada if item_orig else Decimal("0.00")
+            raise ValidationError(
+                f"La orden origen {orden_origen.codigo_op} no tiene suficiente cantidad del componente "
+                f"{comp.material.codigo_nuevo} para trasladar {qty_kits}x {conjunto.codigo} "
+                f"(requerido: {qty_comp}, disponible: {disponible})."
+            )
+        qty_fab = min(qty_comp, item_orig.cantidad_fabricada) if incluir_fabricadas else Decimal("0.00")
+        tr = trasladar_pieza_entre_ordenes(
+            fecha_traslado=fecha_traslado,
+            item_origen=item_orig,
+            orden_destino=orden_destino,
+            cantidad=qty_comp,
+            cantidad_fabricada_a_trasladar=qty_fab,
+            conjunto_origen=conjunto,
+            registrado_por=registrado_por,
+            observaciones=f"Conjunto {conjunto.codigo} ({qty_kits}x). {(observaciones or '').strip()}".strip(),
+        )
+        traslados_creados.append(tr)
+
+    return traslados_creados

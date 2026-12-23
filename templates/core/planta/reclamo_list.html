@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load moneda %}
 {% block title %}Reclamos de No Calidad y Reprocesos — ERP / MES{% endblock %}
 {% block content %}
 <h4 class="mb-3">Reclamos de No Calidad y Control de Reprocesos</h4>
@@ -38,9 +39,9 @@
                 {% endif %}
               </td>
               {% if ver_costos %}
-              <td class="text-end">${{ r.costo_mano_obra_reproceso|floatformat:0 }}</td>
-              <td class="text-end">${{ r.costo_material_adicional|floatformat:0 }}</td>
-              <td class="text-end fw-bold text-danger">${{ r.costo_total_reproceso|floatformat:0 }}</td>
+              <td class="text-end">{{ r.costo_mano_obra_reproceso|cop }}</td>
+              <td class="text-end">{{ r.costo_material_adicional|cop }}</td>
+              <td class="text-end fw-bold text-danger">{{ r.costo_total_reproceso|cop }}</td>
               {% endif %}
               <td>
                 <span class="badge {% if r.estado == 'CERRADO' %}bg-success{% elif r.estado == 'EN_REPROCESO' %}bg-warning text-dark{% else %}bg-danger{% endif %}">{{ r.get_estado_display }}</span>

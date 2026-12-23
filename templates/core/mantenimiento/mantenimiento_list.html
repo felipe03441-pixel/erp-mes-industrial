@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load moneda %}
 {% block title %}Mantenimiento de Maquinaria — ERP / MES{% endblock %}
 {% block content %}
 <div class="d-flex justify-content-between align-items-center mb-3">
@@ -36,7 +37,7 @@
   <div class="col-md-3">
     <div class="card shadow-sm border-0"><div class="card-body">
       <div class="text-muted small">Costo Acumulado / Parada</div>
-      <div class="fs-5 fw-bold">${{ costo_acumulado_parque|floatformat:0 }}</div>
+      <div class="fs-5 fw-bold">{{ costo_acumulado_parque|cop }}</div>
       <div class="small text-muted">{{ horas_parada_parque|floatformat:1 }} horas de parada</div>
     </div></div>
   </div>
@@ -106,7 +107,7 @@
             <div class="text-muted">Resp.: {{ ot.responsable_tecnico }}</div>
           </td>
           <td class="text-end">{{ ot.horas_parada }} h</td>
-          <td class="text-end fw-semibold">${{ ot.costo_intervencion|floatformat:0 }}</td>
+          <td class="text-end fw-semibold">{{ ot.costo_intervencion|cop }}</td>
           <td>
             <span class="badge {% if ot.estado == 'COMPLETADO' %}bg-success{% elif ot.estado == 'EN_EJECUCION' %}bg-warning text-dark{% elif ot.estado == 'CANCELADO' %}bg-secondary{% else %}bg-primary{% endif %}">
               {{ ot.get_estado_display }}

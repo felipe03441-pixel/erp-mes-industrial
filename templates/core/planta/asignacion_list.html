@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load moneda %}
 {% block title %}Programación de Taller — ERP / MES{% endblock %}
 {% block content %}
 <h4 class="mb-1">Programación Diaria de Planta</h4>
@@ -25,10 +26,27 @@
             <tr>
               <td class="small"><a href="{% url 'core:orden_detail' a.orden.pk %}" class="fw-semibold text-decoration-none">{{ a.orden.codigo_op }}</a><br><span class="text-muted">{{ a.orden.fecha_compromiso_entrega }}</span></td>
               <td><span class="badge {% if a.complejidad == 'ALTA' %}bg-danger{% elif a.complejidad == 'MEDIA' %}bg-warning text-dark{% else %}bg-secondary{% endif %}">{{ a.complejidad }}</span></td>
-              <td class="small">{{ a.actividad }}</td>
+              <td class="small">
+                {{ a.actividad }}
+                {% if a.item_orden %}
+                  <div class="mt-1 d-flex align-items-center gap-1 flex-wrap">
+                    <span class="badge bg-light text-primary border">{{ a.item_orden.producto.codigo_nuevo }}</span>
+                    {% if a.item_orden.producto.tiene_plano %}
+                      <button type="button"
+                              class="btn btn-outline-info btn-sm py-0 px-1 btn-ver-plano"
+                              data-plano-url="{% url 'core:material_ver_plano' a.item_orden.producto.pk %}"
+                              data-plano-titulo="{{ a.item_orden.producto.codigo_nuevo }} — {{ a.item_orden.producto.descripcion }}"
+                              data-plano-version="{{ a.item_orden.producto.version_plano }}"
+                              data-plano-tipo="{{ a.item_orden.producto.tipo_plano }}">
+                        <i class="bi bi-file-earmark-ruled me-1"></i>Ver Plano{% if a.item_orden.producto.version_plano %} ({{ a.item_orden.producto.version_plano }}){% endif %}
+                      </button>
+                    {% endif %}
+                  </div>
+                {% endif %}
+              </td>
               <td class="small">{{ a.operario.nombre_completo }}<br><span class="text-muted">{{ a.maquina.codigo_maquina }}</span></td>
               <td class="text-end">{{ a.horas_invertidas }}h</td>
-              {% if ver_costos %}<td class="text-end fw-semibold">${{ a.costo_total_asignacion|floatformat:0 }}</td>{% endif %}
+              {% if ver_costos %}<td class="text-end fw-semibold">{{ a.costo_total_asignacion|cop }}</td>{% endif %}
               <td><span class="badge {% if a.estado_tarea == 'TERMINADA' %}bg-success{% elif a.estado_tarea == 'EN_EJECUCION' %}bg-primary{% else %}bg-secondary{% endif %}">{{ a.get_estado_tarea_display }}</span></td>
               {% if puede_editar %}
               <td>

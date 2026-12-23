@@ -7,7 +7,7 @@
 </div>
 <div class="card shadow-sm border-0" style="max-width: 780px;">
   <div class="card-body p-4">
-    <form method="post" novalidate>
+    <form method="post" {% if form.is_multipart %}enctype="multipart/form-data"{% endif %} novalidate>
       {% csrf_token %}
       {% if form.non_field_errors %}
         <div class="alert alert-danger">{{ form.non_field_errors }}</div>

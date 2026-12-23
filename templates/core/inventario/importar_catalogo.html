@@ -1,0 +1,108 @@
+{% extends "base.html" %}
+{% block title %}Importar Cat?logo y Kardex desde Excel{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <div>
+    <h4 class="mb-0"><i class="bi bi-file-earmark-spreadsheet text-success me-2"></i>Carga Masiva de Cat?logo y Kardex (.xlsx)</h4>
+    <small class="text-muted">Crea materiales con consecutivo autom?tico, guarda homologaciones Siigo y registra entradas al Kardex en un solo paso.</small>
+  </div>
+  <div class="d-flex gap-2">
+    <a href="{% url 'core:material_plantilla_excel' %}" class="btn btn-outline-success btn-sm">
+      <i class="bi bi-download me-1"></i>Descargar Plantilla (.xlsx)
+    </a>
+    <a href="{% url 'core:material_list' %}" class="btn btn-outline-secondary btn-sm">Volver al Cat?logo</a>
+  </div>
+</div>
+
+<div class="card shadow-sm mb-3">
+  <div class="card-body">
+    <form method="post" enctype="multipart/form-data" class="row g-3 align-items-end">
+      {% csrf_token %}
+      <div class="col-md-5">
+        <label for="archivo_excel" class="form-label fw-semibold">Archivo Excel (.xlsx)</label>
+        <input type="file" name="archivo_excel" id="archivo_excel" accept=".xlsx" class="form-control" required>
+      </div>
+      <div class="col-md-4">
+        <label for="modo_hoja" class="form-label fw-semibold">Hoja(s) a importar</label>
+        <select name="modo_hoja" id="modo_hoja" class="form-select">
+          <option value="AUTO" selected>Autom?tico (Plantilla o 1_CATALOGO_PT + 2_CATALOGO_INSUMOS)</option>
+          <option value="AMBAS_BOM">1_CATALOGO_PT + 2_CATALOGO_INSUMOS (Ambas juntas)</option>
+          <option value="1_CATALOGO_PT">Solo 1_CATALOGO_PT (Productos Terminados)</option>
+          <option value="2_CATALOGO_INSUMOS">Solo 2_CATALOGO_INSUMOS (Insumos / MP)</option>
+          <option value="CARGA_CATALOGO">Solo CARGA_CATALOGO (Plantilla est?ndar)</option>
+          <option value="CUSTOM">Otra hoja (escribir nombre exacto)</option>
+        </select>
+      </div>
+      <div class="col-md-3">
+        <button type="submit" class="btn btn-success w-100">
+          <i class="bi bi-upload me-1"></i>Subir e Importar
+        </button>
+      </div>
+      <div class="col-md-5 d-none" id="wrap_hoja_custom">
+        <label for="hoja_custom" class="form-label small fw-semibold">Nombre exacto de la pesta?a en Excel</label>
+        <input type="text" name="hoja_custom" id="hoja_custom" class="form-control form-control-sm" placeholder="Ej: Hoja1">
+      </div>
+    </form>
+  </div>
+</div>
+
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+  const sel = document.getElementById("modo_hoja");
+  const wrap = document.getElementById("wrap_hoja_custom");
+  if (sel && wrap) {
+    const toggle = () => wrap.classList.toggle("d-none", sel.value !== "CUSTOM");
+    sel.addEventListener("change", toggle);
+    toggle();
+  }
+});
+</script>
+
+{% if resultado %}
+<div class="alert alert-light border py-2 small mb-3">
+  <strong>Hojas procesadas:</strong> {{ resultado.hojas_procesadas|join:", " }}
+</div>
+
+<div class="row g-2 mb-3">
+  <div class="col-md-3"><div class="card border-success"><div class="card-body py-2 text-center"><div class="small text-muted">Materiales creados</div><div class="fs-4 fw-bold text-success">{{ resultado.creados }}</div></div></div></div>
+  <div class="col-md-3"><div class="card border-primary"><div class="card-body py-2 text-center"><div class="small text-muted">Existentes / reutilizados</div><div class="fs-4 fw-bold text-primary">{{ resultado.existentes }}</div></div></div></div>
+  <div class="col-md-3"><div class="card border-info"><div class="card-body py-2 text-center"><div class="small text-muted">Entradas al Kardex</div><div class="fs-4 fw-bold text-info">{{ resultado.movimientos }}</div></div></div></div>
+  <div class="col-md-3"><div class="card border-danger"><div class="card-body py-2 text-center"><div class="small text-muted">Filas con error</div><div class="fs-4 fw-bold text-danger">{{ resultado.errores|length }}</div></div></div></div>
+</div>
+
+{% if resultado.errores %}
+<div class="alert alert-danger">
+  <strong>Filas que no se importaron (corr?gelas en Excel y vuelve a subir sin duplicar):</strong>
+  <ul class="mb-0 mt-1 small">
+    {% for err in resultado.errores %}<li>{{ err }}</li>{% endfor %}
+  </ul>
+</div>
+{% endif %}
+
+{% if resultado.detalle %}
+<div class="card shadow-sm">
+  <div class="card-header fw-semibold small">Detalle procesado</div>
+  <div class="table-responsive">
+    <table class="table table-sm table-striped mb-0 small">
+      <thead class="table-light">
+        <tr><th>Hoja</th><th>Fila</th><th>C?digo</th><th>Descripci?n</th><th>Unidad</th><th>Cat?logo</th><th>Kardex</th></tr>
+      </thead>
+      <tbody>
+        {% for d in resultado.detalle %}
+        <tr>
+          <td class="text-muted">{{ d.hoja }}</td>
+          <td>{{ d.fila }}</td>
+          <td class="fw-bold text-primary">{{ d.codigo }}</td>
+          <td>{{ d.descripcion }}</td>
+          <td><span class="badge bg-secondary">{{ d.unidad }}</span></td>
+          <td>{{ d.accion }}</td>
+          <td>{{ d.kardex }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+{% endif %}
+{% endblock %}

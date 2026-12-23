@@ -1,11 +1,44 @@
 from decimal import Decimal
+from pathlib import Path
 from django.conf import settings
 from django.contrib.auth.models import AbstractUser
 from django.core.exceptions import ValidationError
-from django.core.validators import MaxValueValidator, MinValueValidator
+from django.core.validators import FileExtensionValidator, MaxValueValidator, MinValueValidator
 from django.db import models
 from django.db.models import F, Q, Sum, Value
 from django.db.models.functions import Coalesce
+
+EXTENSIONES_PLANO_PERMITIDAS = ["pdf", "png", "jpg"]
+MAX_PLANO_BYTES = 15 * 1024 * 1024  # 15 MB
+
+
+def ruta_plano_material(instance: "CatalogoMaterial", filename: str) -> str:
+    ext = Path(filename).suffix.lower()
+    codigo_seguro = "".join(
+        ch for ch in (instance.codigo_nuevo or "PIEZA").upper() if ch.isalnum() or ch in ("-", "_")
+    )
+    return f"planos_piezas/{codigo_seguro}{ext}"
+
+
+def validar_archivo_plano(archivo) -> None:
+    if not archivo:
+        return
+    if getattr(archivo, "size", 0) > MAX_PLANO_BYTES:
+        raise ValidationError("El plano técnico excede el tamaño máximo permitido (15 MB).")
+    ext = Path(archivo.name).suffix.lower().lstrip(".")
+    if ext not in EXTENSIONES_PLANO_PERMITIDAS:
+        raise ValidationError("Formato no permitido. Solo se aceptan archivos .pdf, .png o .jpg.")
+    pos = archivo.tell() if hasattr(archivo, "tell") else 0
+    cabecera = archivo.read(8)
+    if hasattr(archivo, "seek"):
+        archivo.seek(pos)
+    firmas_validas = {
+        "pdf": (b"%PDF-",),
+        "png": (b"\x89PNG\r\n\x1a\n",),
+        "jpg": (b"\xff\xd8\xff",),
+    }
+    if not any(cabecera.startswith(sig) for sig in firmas_validas[ext]):
+        raise ValidationError("El contenido del archivo no corresponde al formato declarado (.pdf, .png o .jpg).")
 
 
 # ==============================================================================
@@ -266,18 +299,32 @@ class OrdenProduccion(TimeStampedModel):
         """Consolida costo real total, utilidad y % margen sobre venta (Meta 60 %)."""
         piezas_base = self.items.aggregate(s=Sum("costo_total_linea"))["s"] or Decimal("0.00")
         tr_in_p = (
-            self.traslados_entrantes.filter(tipo_costo=TrasladoOrden.TipoCosto.PIEZAS).aggregate(
-                s=Sum("costo_total")
-            )["s"]
+            self.traslados_entrantes.filter(
+                tipo_costo=TrasladoOrden.TipoCosto.PIEZAS,
+                afecta_items_orden=False,
+            ).aggregate(s=Sum("costo_total"))["s"]
             or Decimal("0.00")
         )
         tr_out_p = (
-            self.traslados_salientes.filter(tipo_costo=TrasladoOrden.TipoCosto.PIEZAS).aggregate(
-                s=Sum("costo_total")
+            self.traslados_salientes.filter(
+                tipo_costo=TrasladoOrden.TipoCosto.PIEZAS,
+                afecta_items_orden=False,
+            ).aggregate(s=Sum("costo_total"))["s"]
+            or Decimal("0.00")
+        )
+        credito_retales = (
+            self.retales_generados.exclude(estado=RetalMaterial.Estado.MERMA_CHATARRA).aggregate(
+                s=Sum("costo_proporcional")
             )["s"]
             or Decimal("0.00")
         )
-        costo_piezas_neto = piezas_base + tr_in_p - tr_out_p
+        cargo_retales = (
+            self.retales_consumidos.filter(estado=RetalMaterial.Estado.ASIGNADO).aggregate(
+                s=Sum("costo_proporcional")
+            )["s"]
+            or Decimal("0.00")
+        )
+        costo_piezas_neto = piezas_base + tr_in_p - tr_out_p - credito_retales + cargo_retales
 
         mod_taller = self.asignaciones_planta.aggregate(s=Sum("costo_total_asignacion"))["s"] or Decimal("0.00")
 
@@ -323,6 +370,8 @@ class OrdenProduccion(TimeStampedModel):
         )
         return {
             "costo_piezas_neto": costo_piezas_neto,
+            "credito_retales_generados": credito_retales,
+            "cargo_retales_consumidos": cargo_retales,
             "costo_mod_taller": mod_taller,
             "costo_servicios_externos": costo_servicios_ext,
             "costo_fletes": costo_fletes,
@@ -360,12 +409,65 @@ class CatalogoMaterial(TimeStampedModel):
         TORNILLERIA = "TORNILLERIA", "Tornillería"
         CONSUMIBLE = "CONSUMIBLE", "Consumible"
         SERVICIO = "SERVICIO", "Servicio Externo"
+    class UnidadMedida(models.TextChoices):
+        MT = "MT", "Metros (MT)"
+        UND = "UND", "Unidades (UND)"
+        GAL = "GAL", "Galones (GAL)"
+        KG = "KG", "Kilos (KG)"
+        BTO = "BTO", "Bultos (BTO)"
+        LT = "LT", "Litros (LT)"
+        M2 = "M2", "Metros cuadrados (M2)"
+        JGO = "JGO", "Juego (JGO)"
+
+    class UnidadCompra(models.TextChoices):
+        UNIDAD = "UNIDAD", "Unidad individual"
+        TRAMO = "TRAMO", "Tramo / Perfil"
+        TUBO = "TUBO", "Tubo comercial"
+        LAMINA = "LAMINA", "Lámina / Plancha"
+        ROLLO = "ROLLO", "Rollo"
+        CAJA = "CAJA", "Caja / Paquete"
+        GALON = "GALON", "Galón / Cuñete"
+        BULTO = "BULTO", "Bulto / Saco"
 
     codigo_nuevo = models.CharField(max_length=30, unique=True, db_index=True)
     descripcion = models.CharField(max_length=200)
     descripcion_canonica = models.CharField(max_length=200, unique=True)
     categoria = models.CharField(max_length=25, choices=Categoria.choices, db_index=True)
-    unidad_medida = models.CharField(max_length=15, default="UND")
+    unidad_medida = models.CharField(max_length=15, choices=UnidadMedida.choices, default=UnidadMedida.UND)
+    unidad_compra = models.CharField(
+        max_length=25,
+        choices=UnidadCompra.choices,
+        default=UnidadCompra.UNIDAD,
+        help_text="Presentación comercial de compra (ej. Tubo, Tramo, Lámina).",
+    )
+    longitud_o_cantidad_comercial = models.DecimalField(
+        max_digits=12,
+        decimal_places=4,
+        default=Decimal("1.0000"),
+        validators=[MinValueValidator(Decimal("0.0001"))],
+        help_text="Cantidad de unidad de consumo que trae 1 unidad comercial (ej. 6.00 m por tubo).",
+    )
+    unidad_consumo = models.CharField(
+        max_length=15,
+        choices=UnidadMedida.choices,
+        blank=True,
+        default="",
+        help_text="Unidad técnica de consumo en planta/BOM (si está vacío usa la unidad de medida).",
+    )
+    merma_corte_kerf = models.DecimalField(
+        max_digits=8,
+        decimal_places=4,
+        default=Decimal("0.0000"),
+        validators=[MinValueValidator(Decimal("0.0000"))],
+        help_text="Margen opcional de pérdida por corte (kerf) en unidad de consumo (ej. 0.003 m).",
+    )
+    umbral_minimo_retal = models.DecimalField(
+        max_digits=10,
+        decimal_places=4,
+        default=Decimal("0.5000"),
+        validators=[MinValueValidator(Decimal("0.0000"))],
+        help_text="Medida mínima para considerar un sobrante como retal aprovechable.",
+    )
     peso_unitario_kg = models.DecimalField(
         max_digits=10,
         decimal_places=3,
@@ -384,6 +486,22 @@ class CatalogoMaterial(TimeStampedModel):
         default=Decimal("0.00"),
         validators=[MinValueValidator(Decimal("0.00"))],
     )
+    plano_tecnico = models.FileField(
+        upload_to=ruta_plano_material,
+        null=True,
+        blank=True,
+        validators=[
+            FileExtensionValidator(allowed_extensions=EXTENSIONES_PLANO_PERMITIDAS),
+            validar_archivo_plano,
+        ],
+        help_text="Plano técnico opcional (.pdf, .png o .jpg, máx. 15 MB).",
+    )
+    version_plano = models.CharField(
+        max_length=30,
+        blank=True,
+        default="",
+        help_text="Versión o revisión vigente del plano (ej. Rev. 01).",
+    )
     activo = models.BooleanField(default=True)
 
     objects = CatalogoMaterialQuerySet.as_manager()
@@ -393,8 +511,34 @@ class CatalogoMaterial(TimeStampedModel):
         verbose_name = "Material / Producto"
         verbose_name_plural = "Catálogo de Materiales"
 
+    @property
+    def tiene_plano(self) -> bool:
+        return bool(self.plano_tecnico and self.plano_tecnico.name)
+
+    @property
+    def tipo_plano(self) -> str:
+        if not self.tiene_plano:
+            return ""
+        ext = Path(self.plano_tecnico.name).suffix.lower()
+        if ext == ".pdf":
+            return "pdf"
+        if ext in (".png", ".jpg"):
+            return "imagen"
+        return ""
+
+    @property
+    def unidad_consumo_efectiva(self) -> str:
+        return self.unidad_consumo or self.unidad_medida
+
+    @property
+    def costo_unitario_consumo(self) -> Decimal:
+        """Costo proporcional real por 1 unidad de consumo (ej. costo por metro)."""
+        if self.longitud_o_cantidad_comercial and self.longitud_o_cantidad_comercial > Decimal("1.0000"):
+            return (self.costo_referencia / self.longitud_o_cantidad_comercial).quantize(Decimal("0.01"))
+        return (self.costo_referencia or Decimal("0.00")).quantize(Decimal("0.01"))
+
     def __str__(self) -> str:
-        return f"{self.codigo_nuevo} - {self.descripcion}"
+        return f"{self.codigo_nuevo} - {self.descripcion} ({self.unidad_medida})"
 
 
 class ItemOrdenProduccion(TimeStampedModel):
@@ -406,6 +550,13 @@ class ItemOrdenProduccion(TimeStampedModel):
     )
     cantidad_ofertada = models.DecimalField(
         max_digits=10, decimal_places=2, validators=[MinValueValidator(Decimal("0.01"))]
+    )
+    cantidad_fabricada = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        default=Decimal("0.00"),
+        validators=[MinValueValidator(Decimal("0.00"))],
+        help_text="Cantidad acumulada reportada como terminada para este ítem.",
     )
     costo_unitario_bom = models.DecimalField(
         max_digits=14,
@@ -425,7 +576,34 @@ class ItemOrdenProduccion(TimeStampedModel):
         verbose_name_plural = "Ítems de Orden de Producción"
         constraints = [
             models.UniqueConstraint(fields=["orden", "producto"], name="uq_op_producto"),
+            models.CheckConstraint(
+                condition=Q(cantidad_fabricada__gte=Decimal("0.00")),
+                name="ck_item_op_fabricada_no_negativa",
+            ),
         ]
+
+    @property
+    def cantidad_pendiente(self) -> Decimal:
+        """Saldo pendiente por fabricar contra la oferta (nunca negativo)."""
+        return max(
+            Decimal("0.00"),
+            (self.cantidad_ofertada - self.cantidad_fabricada).quantize(Decimal("0.01")),
+        )
+
+    @property
+    def cantidad_excedente(self) -> Decimal:
+        """Unidades fabricadas por encima de la oferta inicial (sobreproducción confirmada)."""
+        return max(
+            Decimal("0.00"),
+            (self.cantidad_fabricada - self.cantidad_ofertada).quantize(Decimal("0.01")),
+        )
+
+    @property
+    def porcentaje_avance(self) -> Decimal:
+        if self.cantidad_ofertada <= Decimal("0.00"):
+            return Decimal("0.00")
+        pct = (self.cantidad_fabricada / self.cantidad_ofertada) * Decimal("100.00")
+        return min(Decimal("100.00"), pct.quantize(Decimal("0.01")))
 
     def save(self, *args, **kwargs) -> None:
         self.costo_total_linea = (self.cantidad_ofertada * self.costo_unitario_bom).quantize(Decimal("0.01"))
@@ -465,15 +643,46 @@ class DespieceBOM(TimeStampedModel):
         related_name="bom_usado_en",
         limit_choices_to={"categoria__in": ["MATERIA_PRIMA", "TORNILLERIA", "CONSUMIBLE"]},
     )
+    orden = models.PositiveSmallIntegerField(
+        default=10,
+        db_index=True,
+        validators=[MinValueValidator(1)],
+        help_text="Secuencia de corte o armado del insumo dentro del PT.",
+    )
     cantidad_unitaria = models.DecimalField(
         max_digits=12, decimal_places=4, validators=[MinValueValidator(Decimal("0.0001"))]
+    )
+    unidad_consumo = models.CharField(
+        max_length=15,
+        choices=CatalogoMaterial.UnidadMedida.choices,
+        blank=True,
+        default="",
+        help_text="Unidad de consumo en la receta (si se omite usa la unidad del insumo).",
     )
     medida_corte_mm = models.DecimalField(
         max_digits=10, decimal_places=2, default=Decimal("0.00")
     )
+    medida_consumo = models.DecimalField(
+        max_digits=12,
+        decimal_places=4,
+        default=Decimal("0.0000"),
+        validators=[MinValueValidator(Decimal("0.0000"))],
+        help_text="Medida parcial requerida por pieza en unidad de consumo (ej. 3.00 m).",
+    )
+    usar_rendimiento_comercial = models.BooleanField(
+        default=False,
+        help_text="Calcula costo proporcional desde la presentación comercial del insumo.",
+    )
     requiere_proceso_externo = models.CharField(max_length=40, blank=True)
+    observacion = models.CharField(
+        max_length=200,
+        blank=True,
+        default="",
+        help_text="Nota técnica de taller (ej. Corte a 45°, Soldadura MIG).",
+    )
 
     class Meta:
+        ordering = ["producto_terminado__codigo_nuevo", "orden", "insumo__codigo_nuevo"]
         verbose_name = "Despiece (BOM)"
         verbose_name_plural = "Despieces (BOM)"
         constraints = [
@@ -485,6 +694,42 @@ class DespieceBOM(TimeStampedModel):
                 name="ck_bom_no_autoreferencia",
             ),
         ]
+
+    @property
+    def unidad_consumo_efectiva(self) -> str:
+        return self.unidad_consumo or self.insumo.unidad_consumo_efectiva
+
+    @property
+    def costo_unitario_proporcional(self) -> Decimal:
+        if self.usar_rendimiento_comercial or self.insumo.longitud_o_cantidad_comercial > Decimal("1.0000"):
+            return self.insumo.costo_unitario_consumo
+        return (self.insumo.costo_referencia or Decimal("0.00")).quantize(Decimal("0.01"))
+
+    @property
+    def subtotal_costo(self) -> Decimal:
+        return (self.cantidad_unitaria * self.costo_unitario_proporcional).quantize(Decimal("0.01"))
+
+    def clean(self) -> None:
+        if self.producto_terminado_id and self.insumo_id:
+            if self.producto_terminado_id == self.insumo_id:
+                raise ValidationError(
+                    "Referencia circular bloqueada: un Producto Terminado no puede contenerse a sí mismo como insumo."
+                )
+            visitados = set()
+            cola = [self.insumo_id]
+            while cola:
+                actual = cola.pop(0)
+                if actual in visitados:
+                    continue
+                visitados.add(actual)
+                hijos = list(
+                    DespieceBOM.objects.filter(producto_terminado_id=actual).values_list("insumo_id", flat=True)
+                )
+                if self.producto_terminado_id in hijos:
+                    raise ValidationError(
+                        "Referencia circular indirecta detectada en el despiece técnico."
+                    )
+                cola.extend(hijos)
 
     def __str__(self) -> str:
         return f"{self.producto_terminado.codigo_nuevo} <- {self.insumo.codigo_nuevo} ({self.cantidad_unitaria})"
@@ -728,17 +973,29 @@ class NovedadDespacho(TimeStampedModel):
 
 class TrasladoOrden(TimeStampedModel):
     """
-    Reclasificación contable entre órdenes (-origen / +destino).
-    NO genera salida adicional en MovimientoInventario (efecto físico neto = 0).
+    Reclasificación y traslado de costos, materia prima, retales, piezas o conjuntos entre órdenes (-origen / +destino).
+    NO genera salida adicional en MovimientoInventario (efecto físico neto en bodega = 0).
     """
 
     class TipoCosto(models.TextChoices):
         PIEZAS = "PIEZAS", "Piezas / Material"
         SERVICIO_EXTERNO = "SERVICIO_EXTERNO", "Servicio Externo (Zincado/Galvanizado)"
 
+    class CategoriaTraslado(models.TextChoices):
+        CONTABLE_REMISION = "CONTABLE_REMISION", "Reclasificación desde Remisión"
+        MATERIA_PRIMA = "MATERIA_PRIMA", "Materia Prima Asignada"
+        RETAL = "RETAL", "Retal Aprovechable"
+        PIEZA_PENDIENTE = "PIEZA_PENDIENTE", "Pieza Pendiente de Fabricar"
+        PIEZA_FABRICADA = "PIEZA_FABRICADA", "Pieza Ya Fabricada"
+        CONJUNTO = "CONJUNTO", "Conjunto Explotado"
+
     fecha_traslado = models.DateField()
     remision_origen = models.ForeignKey(
-        RemisionDespacho, on_delete=models.PROTECT, related_name="traslados_generados"
+        RemisionDespacho,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="traslados_generados",
     )
     orden_origen = models.ForeignKey(
         OrdenProduccion, on_delete=models.PROTECT, related_name="traslados_salientes"
@@ -750,15 +1007,59 @@ class TrasladoOrden(TimeStampedModel):
         CatalogoMaterial, on_delete=models.PROTECT, null=True, blank=True
     )
     tipo_costo = models.CharField(max_length=20, choices=TipoCosto.choices, default=TipoCosto.PIEZAS)
+    categoria_traslado = models.CharField(
+        max_length=25,
+        choices=CategoriaTraslado.choices,
+        default=CategoriaTraslado.CONTABLE_REMISION,
+        db_index=True,
+    )
+    item_origen = models.ForeignKey(
+        ItemOrdenProduccion,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="traslados_como_origen",
+    )
+    item_destino = models.ForeignKey(
+        ItemOrdenProduccion,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="traslados_como_destino",
+    )
+    retal = models.ForeignKey(
+        "RetalMaterial",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="traslados",
+    )
+    conjunto_origen = models.ForeignKey(
+        "Conjunto",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="traslados_conjunto",
+    )
     descripcion = models.CharField(max_length=200)
     cantidad = models.DecimalField(
         max_digits=10, decimal_places=2, validators=[MinValueValidator(Decimal("0.01"))]
+    )
+    cantidad_fabricada_trasladada = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        default=Decimal("0.00"),
+        validators=[MinValueValidator(Decimal("0.00"))],
     )
     costo_unitario = models.DecimalField(
         max_digits=14, decimal_places=2, validators=[MinValueValidator(Decimal("0.00"))]
     )
     costo_total = models.DecimalField(
         max_digits=14, decimal_places=2, validators=[MinValueValidator(Decimal("0.01"))]
+    )
+    afecta_items_orden = models.BooleanField(
+        default=False,
+        help_text="True cuando el traslado ya movió ítems/retales y no debe volver a sumarse/restarse en rentabilidad.",
     )
     registrado_por = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
     observaciones = models.TextField(blank=True)
@@ -779,7 +1080,8 @@ class TrasladoOrden(TimeStampedModel):
         ]
 
     def save(self, *args, **kwargs) -> None:
-        self.costo_total = (self.cantidad * self.costo_unitario).quantize(Decimal("0.01"))
+        if not (self.categoria_traslado == self.CategoriaTraslado.RETAL and self.costo_total and self.costo_total > Decimal("0.00")):
+            self.costo_total = (self.cantidad * self.costo_unitario).quantize(Decimal("0.01"))
         super().save(*args, **kwargs)
 
 
@@ -915,6 +1217,14 @@ class AsignacionPlanta(TimeStampedModel):
     orden = models.ForeignKey(
         OrdenProduccion, on_delete=models.PROTECT, related_name="asignaciones_planta"
     )
+    item_orden = models.ForeignKey(
+        ItemOrdenProduccion,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="asignaciones",
+        help_text="Ítem específico del BOM de la orden (opcional).",
+    )
     operario = models.ForeignKey(Operario, on_delete=models.PROTECT, related_name="asignaciones")
     maquina = models.ForeignKey(Maquina, on_delete=models.PROTECT, related_name="asignaciones")
     fecha_trabajo = models.DateField(db_index=True)
@@ -944,6 +1254,8 @@ class AsignacionPlanta(TimeStampedModel):
     def clean(self) -> None:
         if self.maquina_id and self.maquina.estado_operativo != Maquina.EstadoOperativo.OPERATIVA:
             raise ValidationError("No se puede asignar trabajo a una máquina fuera de estado OPERATIVA.")
+        if self.item_orden_id and self.orden_id and self.item_orden.orden_id != self.orden_id:
+            raise ValidationError("El ítem del BOM seleccionado no pertenece a la Orden de Producción indicada.")
 
     def save(self, *args, **kwargs) -> None:
         tarifa = self.operario.tarifa_hora_prestacional + self.maquina.costo_hora_maquina
@@ -1299,3 +1611,325 @@ class OrdenMantenimiento(TimeStampedModel):
 
     def __str__(self) -> str:
         return f"{self.codigo_ot} | {self.maquina.codigo_maquina} ({self.get_tipo_display()})"
+
+
+class Conjunto(TimeStampedModel):
+    """Plantilla virtual (Kit) para explosión de materiales. No mueve Kardex por sí sola."""
+
+    codigo = models.CharField(max_length=30, unique=True, db_index=True)
+    nombre = models.CharField(max_length=200, unique=True)
+    descripcion = models.TextField(blank=True)
+    activo = models.BooleanField(default=True, db_index=True)
+
+    class Meta:
+        ordering = ["codigo"]
+        verbose_name = "Conjunto (Kit / Plantilla BOM)"
+        verbose_name_plural = "Conjuntos (Kits / Plantillas BOM)"
+
+    def __str__(self) -> str:
+        return f"{self.codigo} - {self.nombre}"
+
+
+class ComponenteConjunto(TimeStampedModel):
+    """Componente real del catálogo perteneciente a una plantilla de Conjunto."""
+
+    conjunto = models.ForeignKey(
+        Conjunto,
+        on_delete=models.CASCADE,
+        related_name="componentes",
+    )
+    material = models.ForeignKey(
+        CatalogoMaterial,
+        on_delete=models.PROTECT,
+        related_name="en_conjuntos",
+    )
+    cantidad_base = models.DecimalField(
+        max_digits=12,
+        decimal_places=4,
+        validators=[MinValueValidator(Decimal("0.0001"))],
+        help_text="Cantidad por cada 1 unidad del conjunto.",
+    )
+    cantidad_fija = models.DecimalField(
+        max_digits=12,
+        decimal_places=4,
+        default=Decimal("0.0000"),
+        validators=[MinValueValidator(Decimal("0.0000"))],
+        help_text="Cantidad fija adicional al explotar (ej. +1 torre de cierre). Dejar en 0 si es lineal.",
+    )
+    observaciones = models.CharField(max_length=200, blank=True)
+
+    class Meta:
+        ordering = ["conjunto__codigo", "material__codigo_nuevo"]
+        verbose_name = "Componente de Conjunto"
+        verbose_name_plural = "Componentes de Conjunto"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["conjunto", "material"],
+                name="uq_conjunto_material",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        fijo = f" + {self.cantidad_fija} fijo" if self.cantidad_fija > 0 else ""
+        return f"{self.conjunto.codigo} -> {self.material.codigo_nuevo} ({self.cantidad_base}{fijo})"
+
+
+class HistorialCambioItemOrden(TimeStampedModel):
+    """Bitácora append-only de modificaciones sobre el BOM de una Orden de Producción activa."""
+
+    class TipoCambio(models.TextChoices):
+        AGREGADO = "AGREGADO", "Ítem Agregado"
+        EXPLOSION_CONJUNTO = "EXPLOSION_CONJUNTO", "Explosión de Conjunto"
+        CANTIDAD_AJUSTADA = "CANTIDAD_AJUSTADA", "Cantidad Ofertada Ajustada"
+        ELIMINADO = "ELIMINADO", "Ítem Eliminado"
+
+    orden = models.ForeignKey(
+        OrdenProduccion,
+        on_delete=models.PROTECT,
+        related_name="historial_cambios_bom",
+    )
+    item = models.ForeignKey(
+        ItemOrdenProduccion,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="historial_cambios",
+    )
+    producto = models.ForeignKey(
+        CatalogoMaterial,
+        on_delete=models.PROTECT,
+        related_name="historial_cambios_op",
+    )
+    conjunto_origen = models.ForeignKey(
+        Conjunto,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="explosiones_registradas",
+    )
+    tipo_cambio = models.CharField(
+        max_length=25, choices=TipoCambio.choices, db_index=True
+    )
+    cantidad_anterior = models.DecimalField(
+        max_digits=10, decimal_places=2, default=Decimal("0.00")
+    )
+    cantidad_nueva = models.DecimalField(
+        max_digits=10, decimal_places=2, default=Decimal("0.00")
+    )
+    motivo = models.CharField(max_length=250)
+    registrado_por = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="cambios_bom_registrados",
+    )
+
+    class Meta:
+        ordering = ["-creado_en", "-id"]
+        verbose_name = "Historial de Cambio en BOM de Orden"
+        verbose_name_plural = "Historial de Cambios en BOM de Órdenes"
+        indexes = [models.Index(fields=["orden", "creado_en"])]
+
+    def __str__(self) -> str:
+        return (
+            f"{self.orden.codigo_op} | {self.producto.codigo_nuevo} "
+            f"({self.get_tipo_cambio_display()}: {self.cantidad_anterior} -> {self.cantidad_nueva})"
+        )
+
+
+class ReporteProduccionItem(TimeStampedModel):
+    """Reporte append-only de unidades terminadas contra la oferta de un ítem de OP."""
+
+    item_orden = models.ForeignKey(
+        ItemOrdenProduccion,
+        on_delete=models.PROTECT,
+        related_name="reportes_produccion",
+    )
+    asignacion_planta = models.ForeignKey(
+        AsignacionPlanta,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="reportes_item",
+    )
+    fecha_reporte = models.DateField(db_index=True)
+    cantidad_reportada = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        validators=[MinValueValidator(Decimal("0.01"))],
+    )
+    es_sobreproduccion_confirmada = models.BooleanField(default=False)
+    justificacion_sobreproduccion = models.CharField(max_length=250, blank=True)
+    registrado_por = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="reportes_produccion_registrados",
+    )
+    observaciones = models.TextField(blank=True)
+
+    class Meta:
+        ordering = ["-fecha_reporte", "-id"]
+        verbose_name = "Reporte de Producción por Ítem"
+        verbose_name_plural = "Reportes de Producción por Ítem"
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(cantidad_reportada__gt=Decimal("0.00")),
+                name="ck_reporte_prod_cant_positiva",
+            ),
+        ]
+        indexes = [models.Index(fields=["item_orden", "fecha_reporte"])]
+
+    def clean(self) -> None:
+        if self.es_sobreproduccion_confirmada and not self.justificacion_sobreproduccion.strip():
+            raise ValidationError(
+                "Debe indicar una justificación explícita cuando se confirma sobreproducción."
+            )
+        if self.asignacion_planta_id and self.item_orden_id:
+            if self.asignacion_planta.orden_id != self.item_orden.orden_id:
+                raise ValidationError(
+                    "La asignación de planta seleccionada no corresponde a la misma Orden de Producción."
+                )
+
+    def __str__(self) -> str:
+        return (
+            f"{self.item_orden.orden.codigo_op} | {self.item_orden.producto.codigo_nuevo} "
+            f"+{self.cantidad_reportada} ({self.fecha_reporte})"
+        )
+
+
+class RetalMaterial(TimeStampedModel):
+    """Sobrante aprovechable generado en cortes de materia prima con costo proporcional."""
+
+    class Estado(models.TextChoices):
+        DISPONIBLE = "DISPONIBLE", "Disponible"
+        ASIGNADO = "ASIGNADO", "Asignado / Usado"
+        MERMA_CHATARRA = "MERMA_CHATARRA", "Merma / Chatarra"
+
+    codigo_retal = models.CharField(max_length=40, unique=True, db_index=True)
+    material = models.ForeignKey(
+        CatalogoMaterial, on_delete=models.PROTECT, related_name="retales"
+    )
+    orden_origen = models.ForeignKey(
+        OrdenProduccion, on_delete=models.PROTECT, related_name="retales_generados"
+    )
+    orden_destino = models.ForeignKey(
+        OrdenProduccion,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="retales_consumidos",
+    )
+    retal_padre = models.ForeignKey(
+        "self",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="subretales",
+    )
+    medida_inicial = models.DecimalField(
+        max_digits=10,
+        decimal_places=4,
+        validators=[MinValueValidator(Decimal("0.0001"))],
+    )
+    medida_disponible = models.DecimalField(
+        max_digits=10,
+        decimal_places=4,
+        validators=[MinValueValidator(Decimal("0.0000"))],
+    )
+    unidad_consumo = models.CharField(
+        max_length=15,
+        choices=CatalogoMaterial.UnidadMedida.choices,
+        default=CatalogoMaterial.UnidadMedida.MT,
+    )
+    costo_proporcional = models.DecimalField(
+        max_digits=14,
+        decimal_places=2,
+        default=Decimal("0.00"),
+        validators=[MinValueValidator(Decimal("0.00"))],
+        help_text="Costo proporcional acreditado a la orden origen y transferible a la orden destino.",
+    )
+    estado = models.CharField(
+        max_length=20,
+        choices=Estado.choices,
+        default=Estado.DISPONIBLE,
+        db_index=True,
+    )
+    ubicacion_bodega = models.CharField(max_length=80, blank=True)
+    registrado_por = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="retales_registrados"
+    )
+    observaciones = models.TextField(blank=True)
+
+    class Meta:
+        ordering = ["-creado_en", "-id"]
+        verbose_name = "Retal Aprovechable"
+        verbose_name_plural = "Retales Aprovechables"
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(medida_disponible__gte=Decimal("0.0000")),
+                name="ck_retal_medida_gte_0",
+            ),
+            models.CheckConstraint(
+                condition=Q(costo_proporcional__gte=Decimal("0.00")),
+                name="ck_retal_costo_gte_0",
+            ),
+        ]
+        indexes = [models.Index(fields=["material", "estado", "medida_disponible"])]
+
+    def __str__(self) -> str:
+        return (
+            f"{self.codigo_retal} | {self.material.codigo_nuevo} "
+            f"({self.medida_disponible} {self.unidad_consumo} - {self.get_estado_display()})"
+        )
+
+
+class DespieceItemOrden(TimeStampedModel):
+    """Snapshot inmutable del despiece técnico de un PT al momento de incorporarlo a una OP."""
+
+    item_orden = models.ForeignKey(
+        ItemOrdenProduccion,
+        on_delete=models.CASCADE,
+        related_name="despiece_snapshot",
+    )
+    insumo = models.ForeignKey(
+        CatalogoMaterial,
+        on_delete=models.PROTECT,
+        related_name="snapshots_bom_orden",
+    )
+    orden_secuencia = models.PositiveSmallIntegerField(default=10, validators=[MinValueValidator(1)])
+    cantidad_unitaria = models.DecimalField(
+        max_digits=12, decimal_places=4, validators=[MinValueValidator(Decimal("0.0001"))]
+    )
+    unidad_consumo = models.CharField(
+        max_length=15,
+        choices=CatalogoMaterial.UnidadMedida.choices,
+        default=CatalogoMaterial.UnidadMedida.UND,
+    )
+    medida_corte_mm = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal("0.00"))
+    costo_unitario_insumo = models.DecimalField(
+        max_digits=14,
+        decimal_places=2,
+        default=Decimal("0.00"),
+        validators=[MinValueValidator(Decimal("0.00"))],
+    )
+    requiere_proceso_externo = models.CharField(max_length=40, blank=True)
+    observacion = models.CharField(max_length=200, blank=True, default="")
+
+    class Meta:
+        ordering = ["item_orden_id", "orden_secuencia", "insumo__codigo_nuevo"]
+        verbose_name = "Despiece Snapshot de Ítem de OP"
+        verbose_name_plural = "Despieces Snapshot de Ítems de OP"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["item_orden", "insumo"], name="uq_snapshot_item_insumo"
+            ),
+        ]
+
+    @property
+    def subtotal_unitario(self) -> Decimal:
+        return (self.cantidad_unitaria * self.costo_unitario_insumo).quantize(Decimal("0.01"))
+
+    def __str__(self) -> str:
+        return (
+            f"{self.item_orden.orden.codigo_op} | {self.item_orden.producto.codigo_nuevo} "
+            f"<- {self.insumo.codigo_nuevo} ({self.cantidad_unitaria} {self.unidad_consumo})"
+        )

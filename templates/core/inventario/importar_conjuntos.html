@@ -1,0 +1,90 @@
+{% extends "base.html" %}
+{% block title %}Importar Conjuntos (Kits) desde Excel{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+  <div>
+    <h4 class="mb-0"><i class="bi bi-boxes text-success me-2"></i>Importaci?n Segura de Conjuntos desde Excel (.xlsx)</h4>
+    <small class="text-muted">Cruza estrictamente contra c?digos existentes en el Cat?logo. Si falta un c?digo, rechaza ese conjunto y muestra fila y SKU faltante (nunca duplica materiales).</small>
+  </div>
+  <div class="d-flex gap-2">
+    <a href="{% url 'core:conjunto_plantilla_excel' %}" class="btn btn-outline-success btn-sm">
+      <i class="bi bi-download me-1"></i>Descargar Plantilla (.xlsx)
+    </a>
+    <a href="{% url 'core:conjunto_list' %}" class="btn btn-outline-secondary btn-sm">Volver a Conjuntos</a>
+  </div>
+</div>
+
+<div class="card shadow-sm mb-3">
+  <div class="card-body">
+    <form method="post" enctype="multipart/form-data" class="row g-3 align-items-end">
+      {% csrf_token %}
+      <div class="col-md-5">
+        <label for="archivo_excel" class="form-label fw-semibold">Archivo Excel (.xlsx)</label>
+        <input type="file" name="archivo_excel" id="archivo_excel" accept=".xlsx" class="form-control" required>
+      </div>
+      <div class="col-md-4">
+        <label for="hoja_custom" class="form-label fw-semibold">Hoja (opcional)</label>
+        <input type="text" name="hoja_custom" id="hoja_custom" class="form-control" placeholder="Vac?o = detecta hoja CONJUNTOS">
+      </div>
+      <div class="col-md-3">
+        <button type="submit" class="btn btn-success w-100">
+          <i class="bi bi-upload me-1"></i>Validar e Importar
+        </button>
+      </div>
+      <div class="col-12">
+        <div class="form-check">
+          <input class="form-check-input" type="checkbox" name="reemplazar_receta" id="reemplazar_receta" checked>
+          <label class="form-check-label small" for="reemplazar_receta">
+            Si el <code>codigo_conjunto</code> ya existe, reemplazar sus componentes por los del archivo Excel
+          </label>
+        </div>
+      </div>
+    </form>
+  </div>
+</div>
+
+{% if resultado %}
+<div class="alert alert-light border py-2 small mb-3">
+  <strong>Hoja procesada:</strong> {{ resultado.hoja }}
+</div>
+
+<div class="row g-2 mb-3">
+  <div class="col-md-3"><div class="card border-success"><div class="card-body py-2 text-center"><div class="small text-muted">Conjuntos creados</div><div class="fs-4 fw-bold text-success">{{ resultado.conjuntos_creados }}</div></div></div></div>
+  <div class="col-md-3"><div class="card border-primary"><div class="card-body py-2 text-center"><div class="small text-muted">Actualizados</div><div class="fs-4 fw-bold text-primary">{{ resultado.conjuntos_actualizados }}</div></div></div></div>
+  <div class="col-md-3"><div class="card border-info"><div class="card-body py-2 text-center"><div class="small text-muted">Componentes guardados</div><div class="fs-4 fw-bold text-info">{{ resultado.componentes_guardados }}</div></div></div></div>
+  <div class="col-md-3"><div class="card border-danger"><div class="card-body py-2 text-center"><div class="small text-muted">Conjuntos rechazados</div><div class="fs-4 fw-bold text-danger">{{ resultado.conjuntos_rechazados }}</div></div></div></div>
+</div>
+
+{% if resultado.errores %}
+<div class="alert alert-danger">
+  <strong>Errores / c?digos faltantes en Cat?logo (ning?n conjunto con error se guard? a medias; crea los SKUs en Cat?logo y vuelve a subir):</strong>
+  <ul class="mb-0 mt-1 small" style="max-height: 280px; overflow-y: auto;">
+    {% for err in resultado.errores %}<li>{{ err }}</li>{% endfor %}
+  </ul>
+</div>
+{% endif %}
+
+{% if resultado.detalle %}
+<div class="card shadow-sm">
+  <div class="card-header fw-semibold small">Conjuntos cargados exitosamente</div>
+  <div class="table-responsive">
+    <table class="table table-sm table-striped mb-0 small">
+      <thead class="table-light">
+        <tr><th>C?digo</th><th>Nombre del Conjunto</th><th class="text-center">Componentes</th><th>Estado</th></tr>
+      </thead>
+      <tbody>
+        {% for d in resultado.detalle %}
+        <tr>
+          <td class="fw-bold text-primary">{{ d.codigo }}</td>
+          <td>{{ d.nombre }}</td>
+          <td class="text-center">{{ d.num_componentes }}</td>
+          <td><span class="badge {% if d.accion == 'Creado' %}bg-success{% else %}bg-primary{% endif %}">{{ d.accion }}</span></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+{% endif %}
+{% endblock %}

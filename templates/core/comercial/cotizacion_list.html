@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load moneda %}
 {% block title %}Cotizaciones Comerciales — ERP / MES{% endblock %}
 {% block content %}
 <div class="d-flex justify-content-between align-items-center mb-3">
@@ -32,8 +33,8 @@
           <td>{{ c.cliente.razon_social }}</td>
           <td>{{ c.destino.nombre_destino }}</td>
           <td>{{ c.numero_orden_servicio|default:"-" }}</td>
-          <td class="text-end">${{ c.valor_venta_sin_iva|floatformat:0 }}</td>
-          <td class="text-end">${{ c.tope_flete_ofertado|floatformat:0 }}</td>
+          <td class="text-end">{{ c.valor_venta_sin_iva|cop }}</td>
+          <td class="text-end">{{ c.tope_flete_ofertado|cop }}</td>
           <td>
             <span class="badge {% if c.estado == 'APROBADA' %}bg-success{% elif c.estado == 'RECHAZADA' %}bg-danger{% else %}bg-warning text-dark{% endif %}">
               {{ c.get_estado_display }}

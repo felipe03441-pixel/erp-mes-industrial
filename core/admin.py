@@ -10,6 +10,7 @@ from .models import (
     CostoMontajeContratista,
     CotizacionComercial,
     DespieceBOM,
+    DespieceItemOrden,
     DetalleRemisionContratista,
     DetalleRemisionDespacho,
     HerramientaCustodia,
@@ -26,6 +27,7 @@ from .models import (
     ReclamoNoCalidad,
     RemisionDespacho,
     RemisionHerramientaContratista,
+    RetalMaterial,
     ServicioExternoOrden,
     TrasladoOrden,
     UbicacionDestino,
@@ -97,9 +99,20 @@ class OrdenProduccionAdmin(admin.ModelAdmin):
 
 @admin.register(CatalogoMaterial)
 class CatalogoMaterialAdmin(admin.ModelAdmin):
-    list_display = ("codigo_nuevo", "descripcion", "categoria", "unidad_medida", "costo_referencia", "stock_minimo", "activo")
-    list_filter = ("categoria", "activo")
-    search_fields = ("codigo_nuevo", "descripcion", "descripcion_canonica")
+    list_display = (
+        "codigo_nuevo",
+        "descripcion",
+        "categoria",
+        "unidad_compra",
+        "longitud_o_cantidad_comercial",
+        "unidad_medida",
+        "version_plano",
+        "costo_referencia",
+        "stock_minimo",
+        "activo",
+    )
+    list_filter = ("categoria", "unidad_compra", "activo")
+    search_fields = ("codigo_nuevo", "descripcion", "descripcion_canonica", "version_plano")
 
 
 @admin.register(HomologacionCodigo)
@@ -110,8 +123,22 @@ class HomologacionCodigoAdmin(admin.ModelAdmin):
 
 @admin.register(DespieceBOM)
 class DespieceBOMAdmin(admin.ModelAdmin):
-    list_display = ("producto_terminado", "insumo", "cantidad_unitaria", "medida_corte_mm", "requiere_proceso_externo")
-    search_fields = ("producto_terminado__codigo_nuevo", "insumo__codigo_nuevo")
+    list_display = ("producto_terminado", "orden", "insumo", "cantidad_unitaria", "unidad_consumo", "medida_corte_mm", "observacion")
+    list_filter = ("producto_terminado",)
+    search_fields = ("producto_terminado__codigo_nuevo", "insumo__codigo_nuevo", "observacion")
+
+
+@admin.register(DespieceItemOrden)
+class DespieceItemOrdenAdmin(admin.ModelAdmin):
+    list_display = ("item_orden", "orden_secuencia", "insumo", "cantidad_unitaria", "unidad_consumo", "costo_unitario_insumo")
+    search_fields = ("item_orden__orden__codigo_op", "item_orden__producto__codigo_nuevo", "insumo__codigo_nuevo")
+
+
+@admin.register(RetalMaterial)
+class RetalMaterialAdmin(admin.ModelAdmin):
+    list_display = ("codigo_retal", "material", "orden_origen", "orden_destino", "medida_disponible", "unidad_consumo", "costo_proporcional", "estado")
+    list_filter = ("estado", "unidad_consumo")
+    search_fields = ("codigo_retal", "material__codigo_nuevo", "orden_origen__codigo_op", "orden_destino__codigo_op")
 
 
 @admin.register(MovimientoInventario)
@@ -256,3 +283,82 @@ class OrdenMantenimientoAdmin(admin.ModelAdmin):
     list_display = ("codigo_ot", "maquina", "tipo", "fecha_programada", "costo_intervencion", "responsable_tecnico", "estado")
     list_filter = ("tipo", "estado", "fecha_programada")
     search_fields = ("codigo_ot", "maquina__codigo_maquina", "responsable_tecnico")
+
+
+from .models import (
+    ComponenteConjunto,
+    Conjunto,
+    HistorialCambioItemOrden,
+    ReporteProduccionItem,
+)
+
+
+class ComponenteConjuntoInline(admin.TabularInline):
+    model = ComponenteConjunto
+    extra = 1
+    autocomplete_fields = ["material"]
+
+
+@admin.register(Conjunto)
+class ConjuntoAdmin(admin.ModelAdmin):
+    list_display = ("codigo", "nombre", "activo", "actualizado_en")
+    list_filter = ("activo",)
+    search_fields = ("codigo", "nombre", "descripcion")
+    inlines = [ComponenteConjuntoInline]
+
+
+@admin.register(HistorialCambioItemOrden)
+class HistorialCambioItemOrdenAdmin(admin.ModelAdmin):
+    list_display = (
+        "creado_en",
+        "orden",
+        "producto",
+        "tipo_cambio",
+        "cantidad_anterior",
+        "cantidad_nueva",
+        "conjunto_origen",
+        "registrado_por",
+    )
+    list_filter = ("tipo_cambio", "creado_en")
+    search_fields = ("orden__codigo_op", "producto__codigo_nuevo", "motivo", "registrado_por__username")
+    readonly_fields = (
+        "creado_en",
+        "actualizado_en",
+        "orden",
+        "item",
+        "producto",
+        "conjunto_origen",
+        "tipo_cambio",
+        "cantidad_anterior",
+        "cantidad_nueva",
+        "motivo",
+        "registrado_por",
+    )
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(ReporteProduccionItem)
+class ReporteProduccionItemAdmin(admin.ModelAdmin):
+    list_display = (
+        "fecha_reporte",
+        "item_orden",
+        "cantidad_reportada",
+        "es_sobreproduccion_confirmada",
+        "registrado_por",
+    )
+    list_filter = ("es_sobreproduccion_confirmada", "fecha_reporte")
+    search_fields = (
+        "item_orden__orden__codigo_op",
+        "item_orden__producto__codigo_nuevo",
+        "justificacion_sobreproduccion",
+        "registrado_por__username",
+    )
+    readonly_fields = ("creado_en", "actualizado_en")
+
+    def has_delete_permission(self, request, obj=None):
+        return False

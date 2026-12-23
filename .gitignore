@@ -1,4 +1,5 @@
 .venv/
+venv/
 __pycache__/
 *.py[cod]
 .env
@@ -8,10 +9,11 @@ staticfiles/
 media/
 .vscode/
 .idea/
-
-*.zip
-
-*.zip
-
-venv/
 .DS_Store
+*.zip
+*.bat
+*.sql
+*.bak
+*.bak_*
+*.xlsx
+*.xls

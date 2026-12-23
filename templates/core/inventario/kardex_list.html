@@ -1,7 +1,17 @@
 {% extends "base.html" %}
+{% load moneda %}
 {% block title %}Kardex de Inventario — ERP / MES{% endblock %}
 {% block content %}
 <h4 class="mb-3">Kardex Idempotente de Inventario (Entradas y Salidas)</h4>
+{% if retales_disponibles %}
+<div class="alert alert-info py-2 px-3 small d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+  <div>
+    <i class="bi bi-scissors me-1"></i>
+    <strong>Sugerencia de Retales Disponibles:</strong> Hay <strong>{{ retales_disponibles|length }}</strong> retal{{ retales_disponibles|length|pluralize:"es" }} aprovechable{{ retales_disponibles|length|pluralize:"s" }} en bodega. Verifica si sirven antes de registrar una salida de material nuevo.
+  </div>
+  <a href="{% url 'core:retal_list' %}?estado=DISPONIBLE" class="btn btn-outline-info btn-sm py-0">Ver Retales Disponibles →</a>
+</div>
+{% endif %}
 <div class="row g-4">
   <div class="col-lg-{% if puede_registrar %}8{% else %}12{% endif %}">
     <form method="get" class="row g-2 mb-3">
@@ -39,7 +49,7 @@
               <td class="text-end text-success fw-semibold">{% if mv.cantidad_entrada > 0 %}+{{ mv.cantidad_entrada|floatformat:2 }}{% else %}-{% endif %}</td>
               <td class="text-end text-danger fw-semibold">{% if mv.cantidad_salida > 0 %}-{{ mv.cantidad_salida|floatformat:2 }}{% else %}-{% endif %}</td>
               <td>{{ mv.orden.codigo_op|default:"-" }}</td>
-              {% if ver_costos %}<td class="text-end">${{ mv.costo_unitario|floatformat:0 }}</td>{% endif %}
+              {% if ver_costos %}<td class="text-end">{{ mv.costo_unitario|cop }}</td>{% endif %}
             </tr>
             {% empty %}
             <tr><td colspan="8" class="text-center text-muted py-4">Sin movimientos en el Kardex.</td></tr>

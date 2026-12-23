@@ -1,0 +1,142 @@
+{% if puede_explotar %}
+<div class="card border-success shadow-sm mb-3">
+  <div class="card-header bg-success bg-opacity-10 d-flex justify-content-between align-items-center py-2">
+    <span class="fw-semibold text-success small">
+      <i class="bi bi-boxes me-1"></i>
+      {% if modo == "orden" %}Agregar Conjunto (Explotar BOM en esta Orden — Solo Administrador){% else %}Agregar Conjunto (Explotar en esta Remisión){% endif %}
+    </span>
+    <a href="{% url 'core:conjunto_list' %}" class="btn btn-outline-success btn-sm py-0 small">Administrar Conjuntos</a>
+  </div>
+  <div class="card-body py-3">
+    {% if conjuntos %}
+    <form method="post"
+          action="{% if modo == 'orden' %}{% url 'core:orden_explotar_conjunto' objeto.pk %}{% else %}{% url 'core:remision_explotar_conjunto' objeto.pk %}{% endif %}"
+          class="row g-2 align-items-end">
+      {% csrf_token %}
+      <div class="{% if modo == 'orden' %}col-md-5{% else %}col-md-7{% endif %}">
+        <label class="form-label small fw-semibold mb-1" for="id_conjunto_explotar_{{ modo }}">Conjunto / Kit Maestro</label>
+        <select name="conjunto" id="id_conjunto_explotar_{{ modo }}" class="form-select form-select-sm" required>
+          <option value="">-- Selecciona un Conjunto --</option>
+          {% for c in conjuntos %}
+          <option value="{{ c.pk }}">{{ c.codigo }} - {{ c.nombre }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-md-2">
+        <label class="form-label small fw-semibold mb-1" for="id_cant_kit_{{ modo }}">Cantidad</label>
+        <input type="number" step="0.01" min="0.01" value="1" name="cantidad" id="id_cant_kit_{{ modo }}" class="form-control form-control-sm" required>
+      </div>
+      {% if modo == "orden" %}
+      <div class="col-md-3">
+        <label class="form-label small fw-semibold mb-1" for="id_motivo_kit_{{ modo }}">Motivo (trazabilidad)</label>
+        <input type="text" maxlength="250" name="motivo" id="id_motivo_kit_{{ modo }}" class="form-control form-control-sm" placeholder="Ej. Adicional solicitado en obra">
+      </div>
+      {% endif %}
+      <div class="{% if modo == 'orden' %}col-md-2{% else %}col-md-3{% endif %}">
+        <button type="submit" class="btn btn-success btn-sm w-100">
+          <i class="bi bi-lightning-charge me-1"></i>Explotar
+        </button>
+      </div>
+    </form>
+
+    <div id="kit-preview-{{ modo }}" class="mt-2 d-none">
+      <div class="small fw-semibold text-muted mb-1">Vista previa de componentes reales del catálogo a insertar (sin mover Kardex):</div>
+      <div id="kit-preview-body-{{ modo }}" class="border rounded bg-light p-2 small" style="max-height: 170px; overflow-y: auto;"></div>
+    </div>
+
+    <script>
+    document.addEventListener("DOMContentLoaded", function () {
+      const dataMap = {{ preview_json|safe }};
+      const sel = document.getElementById("id_conjunto_explotar_{{ modo }}");
+      const qtyInp = document.getElementById("id_cant_kit_{{ modo }}");
+      const wrap = document.getElementById("kit-preview-{{ modo }}");
+      const body = document.getElementById("kit-preview-body-{{ modo }}");
+      if (!sel || !qtyInp || !wrap || !body) return;
+
+      function renderPreview() {
+        const items = dataMap[sel.value] || [];
+        const q = parseFloat(String(qtyInp.value || "0").replace(",", ".")) || 0;
+        if (!items.length || q <= 0) {
+          wrap.classList.add("d-none");
+          body.innerHTML = "";
+          return;
+        }
+        const rowsHtml = items.map(it => {
+          const total = Math.round(((it.base * q) + it.fija) * 100) / 100;
+          const fijaTxt = it.fija > 0 ? ` <span class="text-warning-emphasis">(+${it.fija} fijo)</span>` : "";
+          return `<div class="d-flex justify-content-between border-bottom py-1">
+            <span><strong>${it.codigo}</strong> — ${it.desc}${fijaTxt}</span>
+            <span class="badge bg-success">${total} ${it.und}</span>
+          </div>`;
+        }).join("");
+        body.innerHTML = rowsHtml;
+        wrap.classList.remove("d-none");
+      }
+
+      sel.addEventListener("change", renderPreview);
+      qtyInp.addEventListener("input", renderPreview);
+    });
+    </script>
+    {% else %}
+    <div class="small text-muted">
+      Aún no hay conjuntos activos. <a href="{% url 'core:conjunto_importar_excel' %}">Importa tu hoja de Conjuntos desde Excel</a> o <a href="{% url 'core:conjunto_create' %}">crea uno nuevo</a>.
+    </div>
+    {% endif %}
+
+    {% if modo == "orden" and items_orden %}
+    <hr class="my-3">
+    <details>
+      <summary class="small fw-semibold text-primary" style="cursor:pointer;">
+        Modificar cantidades o quitar ítems en {{ objeto.codigo_op }} ({{ items_orden|length }} líneas — con trazabilidad, sin alterar el Conjunto maestro)
+      </summary>
+      <div class="table-responsive mt-2">
+        <table class="table table-sm table-bordered align-middle mb-0 small">
+          <thead class="table-light">
+            <tr>
+              <th>Código</th>
+              <th>Componente en esta Orden</th>
+              <th class="text-end">Fab. / Pend.</th>
+              <th style="min-width:300px;">Ajustar Cantidad Ofertada (con motivo)</th>
+              <th style="min-width:210px;">Quitar (con motivo)</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for it in items_orden %}
+            <tr>
+              <td class="fw-bold text-primary">{{ it.producto.codigo_nuevo }}</td>
+              <td>{{ it.producto.descripcion }} <span class="text-muted">({{ it.producto.unidad_medida }})</span></td>
+              <td class="text-end text-nowrap">
+                <span class="badge bg-info text-dark">{{ it.cantidad_fabricada|floatformat:2 }}</span> /
+                <span class="badge {% if it.cantidad_pendiente > 0 %}bg-warning text-dark{% else %}bg-success{% endif %}">{{ it.cantidad_pendiente|floatformat:2 }}</span>
+              </td>
+              <td>
+                <form method="post" action="{% url 'core:orden_item_ajustar' objeto.pk it.pk %}" class="d-flex gap-1">
+                  {% csrf_token %}
+                  <input type="number" step="0.01" min="{% if it.cantidad_fabricada > 0 %}{{ it.cantidad_fabricada|stringformat:'0.2f' }}{% else %}0.01{% endif %}" name="cantidad_ofertada" value="{{ it.cantidad_ofertada|stringformat:'0.2f' }}" class="form-control form-control-sm" style="max-width:95px;" required>
+                  <input type="text" maxlength="250" name="motivo" class="form-control form-control-sm" placeholder="Motivo del ajuste..." required>
+                  <button type="submit" class="btn btn-outline-primary btn-sm">OK</button>
+                </form>
+              </td>
+              <td>
+                {% if it.cantidad_fabricada > 0 %}
+                <span class="text-muted small" title="No se puede eliminar un ítem con producción ya reportada">
+                  <i class="bi bi-lock-fill me-1"></i>Con fabricación
+                </span>
+                {% else %}
+                <form method="post" action="{% url 'core:orden_item_eliminar' objeto.pk it.pk %}" class="d-flex gap-1" onsubmit="return confirm('¿Quitar {{ it.producto.codigo_nuevo }} de esta orden?');">
+                  {% csrf_token %}
+                  <input type="text" maxlength="250" name="motivo" class="form-control form-control-sm" placeholder="Motivo..." required>
+                  <button type="submit" class="btn btn-outline-danger btn-sm text-nowrap">Quitar</button>
+                </form>
+                {% endif %}
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </details>
+    {% endif %}
+  </div>
+</div>
+{% endif %}

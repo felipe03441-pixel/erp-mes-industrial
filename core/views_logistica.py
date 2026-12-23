@@ -13,7 +13,11 @@ from .forms_logistica import (
     NovedadDespachoForm,
     ProrrateoFleteFormSet,
     RemisionDespachoForm,
+    TrasladoConjuntoForm,
+    TrasladoMateriaPrimaForm,
     TrasladoOrdenForm,
+    TrasladoPiezaOrdenForm,
+    TrasladoRetalForm,
     ViajeFleteForm,
 )
 from .mixins import RoleRequiredMixin
@@ -32,7 +36,12 @@ from .services_logistica import (
     guardar_viaje_con_prorrateo,
     registrar_novedad_despacho,
     registrar_traslado_entre_ordenes,
+    trasladar_conjunto_entre_ordenes,
+    trasladar_materia_prima_entre_ordenes,
+    trasladar_pieza_entre_ordenes,
+    trasladar_retal_entre_ordenes,
 )
+from .templatetags.moneda import formatear_cop
 
 ROLES_TODOS = (
     Usuario.Rol.ADMINISTRADOR,
@@ -286,7 +295,13 @@ class TrasladoListCreateView(RoleRequiredMixin, ListView):
 
     def get_queryset(self):
         return TrasladoOrden.objects.select_related(
-            "remision_origen", "orden_origen", "orden_destino", "material", "registrado_por"
+            "remision_origen",
+            "orden_origen",
+            "orden_destino",
+            "material",
+            "retal",
+            "conjunto_origen",
+            "registrado_por",
         )
 
     def get_context_data(self, **kwargs):
@@ -303,14 +318,123 @@ class TrasladoListCreateView(RoleRequiredMixin, ListView):
                 "es_almacen": es_almacen,
                 "total_trasladado": total_trasladado,
                 "puede_registrar": user.is_superuser or user.rol in ROLES_TRASLADO,
+                "tab_activo": kwargs.get("tab_activo") or self.request.GET.get("tab", "pieza"),
                 "form": kwargs.get("form") or TrasladoOrdenForm(),
+                "form_pieza": kwargs.get("form_pieza") or TrasladoPiezaOrdenForm(),
+                "form_mp": kwargs.get("form_mp") or TrasladoMateriaPrimaForm(),
+                "form_retal": kwargs.get("form_retal") or TrasladoRetalForm(),
+                "form_conjunto": kwargs.get("form_conjunto") or TrasladoConjuntoForm(),
             }
         )
         return ctx
 
     def post(self, request, *args, **kwargs):
         if not (request.user.is_superuser or request.user.rol in ROLES_TRASLADO):
-            raise PermissionDenied("No tienes permisos para registrar traslados contables entre órdenes.")
+            raise PermissionDenied("No tienes permisos para registrar traslados entre órdenes.")
+
+        tipo_form = (request.POST.get("tipo_formulario") or "remision").strip()
+
+        if tipo_form == "pieza":
+            form_pieza = TrasladoPiezaOrdenForm(request.POST)
+            if form_pieza.is_valid():
+                cd = form_pieza.cleaned_data
+                try:
+                    tr = trasladar_pieza_entre_ordenes(
+                        fecha_traslado=cd["fecha_traslado"],
+                        item_origen=cd["item_origen"],
+                        orden_destino=cd["orden_destino"],
+                        cantidad=cd["cantidad"],
+                        cantidad_fabricada_a_trasladar=cd.get("cantidad_fabricada_a_trasladar") or Decimal("0.00"),
+                        registrado_por=request.user,
+                        observaciones=cd["observaciones"],
+                    )
+                    messages.success(
+                        request,
+                        f"Traslado de pieza #{tr.pk} aplicado ({tr.orden_origen.codigo_op} → {tr.orden_destino.codigo_op}: {formatear_cop(tr.costo_total)}) sin duplicar Kardex.",
+                    )
+                    return redirect("core:traslado_list")
+                except ValidationError as exc:
+                    for msg in exc.messages:
+                        messages.error(request, msg)
+            self.object_list = self.get_queryset()
+            return self.render_to_response(self.get_context_data(form_pieza=form_pieza, tab_activo="pieza"))
+
+        if tipo_form == "materia_prima":
+            form_mp = TrasladoMateriaPrimaForm(request.POST)
+            if form_mp.is_valid():
+                cd = form_mp.cleaned_data
+                try:
+                    tr = trasladar_materia_prima_entre_ordenes(
+                        fecha_traslado=cd["fecha_traslado"],
+                        orden_origen=cd["orden_origen"],
+                        orden_destino=cd["orden_destino"],
+                        material=cd["material"],
+                        cantidad=cd["cantidad"],
+                        costo_unitario=cd.get("costo_unitario"),
+                        registrado_por=request.user,
+                        observaciones=cd["observaciones"],
+                    )
+                    messages.success(
+                        request,
+                        f"Traslado de materia prima #{tr.pk} aplicado ({tr.orden_origen.codigo_op} → {tr.orden_destino.codigo_op}: {formatear_cop(tr.costo_total)}) sin duplicar Kardex.",
+                    )
+                    return redirect("core:traslado_list")
+                except ValidationError as exc:
+                    for msg in exc.messages:
+                        messages.error(request, msg)
+            self.object_list = self.get_queryset()
+            return self.render_to_response(self.get_context_data(form_mp=form_mp, tab_activo="materia_prima"))
+
+        if tipo_form == "retal":
+            form_retal = TrasladoRetalForm(request.POST)
+            if form_retal.is_valid():
+                cd = form_retal.cleaned_data
+                try:
+                    tr = trasladar_retal_entre_ordenes(
+                        fecha_traslado=cd["fecha_traslado"],
+                        retal=cd["retal"],
+                        orden_destino=cd["orden_destino"],
+                        registrado_por=request.user,
+                        observaciones=cd["observaciones"],
+                    )
+                    messages.success(
+                        request,
+                        f"Traslado de retal #{tr.pk} aplicado ({tr.orden_origen.codigo_op} → {tr.orden_destino.codigo_op}: {formatear_cop(tr.costo_total)}) sin duplicar Kardex.",
+                    )
+                    return redirect("core:traslado_list")
+                except ValidationError as exc:
+                    for msg in exc.messages:
+                        messages.error(request, msg)
+            self.object_list = self.get_queryset()
+            return self.render_to_response(self.get_context_data(form_retal=form_retal, tab_activo="retal"))
+
+        if tipo_form == "conjunto":
+            form_conj = TrasladoConjuntoForm(request.POST)
+            if form_conj.is_valid():
+                cd = form_conj.cleaned_data
+                try:
+                    trs = trasladar_conjunto_entre_ordenes(
+                        fecha_traslado=cd["fecha_traslado"],
+                        orden_origen=cd["orden_origen"],
+                        orden_destino=cd["orden_destino"],
+                        conjunto=cd["conjunto"],
+                        cantidad_kits=cd["cantidad_kits"],
+                        incluir_fabricadas=cd["incluir_fabricadas"],
+                        registrado_por=request.user,
+                        observaciones=cd["observaciones"],
+                    )
+                    total_conj = sum((t.costo_total for t in trs), Decimal("0.00"))
+                    messages.success(
+                        request,
+                        f"Traslado de conjunto '{cd['conjunto'].codigo}' aplicado ({len(trs)} componentes, {formatear_cop(total_conj)}) sin duplicar Kardex.",
+                    )
+                    return redirect("core:traslado_list")
+                except ValidationError as exc:
+                    for msg in exc.messages:
+                        messages.error(request, msg)
+            self.object_list = self.get_queryset()
+            return self.render_to_response(self.get_context_data(form_conjunto=form_conj, tab_activo="conjunto"))
+
         form = TrasladoOrdenForm(request.POST)
         if form.is_valid():
             cd = form.cleaned_data
@@ -329,14 +453,14 @@ class TrasladoListCreateView(RoleRequiredMixin, ListView):
                 )
                 messages.success(
                     request,
-                    f"Traslado #{tr.pk} aplicado ({tr.orden_origen.codigo_op} -> {tr.orden_destino.codigo_op}: ${tr.costo_total:,.0f}) sin duplicar salidas de inventario.",
+                    f"Traslado #{tr.pk} aplicado ({tr.orden_origen.codigo_op} → {tr.orden_destino.codigo_op}: {formatear_cop(tr.costo_total)}) sin duplicar salidas de inventario.",
                 )
                 return redirect("core:traslado_list")
             except ValidationError as exc:
                 for msg in exc.messages:
                     messages.error(request, msg)
         self.object_list = self.get_queryset()
-        return self.render_to_response(self.get_context_data(form=form))
+        return self.render_to_response(self.get_context_data(form=form, tab_activo="remision"))
 
 
 class FleteListView(RoleRequiredMixin, ListView):

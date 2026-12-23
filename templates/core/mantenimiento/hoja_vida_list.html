@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load moneda %}
 {% block title %}Hoja de Vida de Maquinaria — ERP / MES{% endblock %}
 {% block content %}
 <div class="d-flex justify-content-between align-items-center mb-3">
@@ -22,7 +23,7 @@
   </div></div></div>
   <div class="col-md-3"><div class="card shadow-sm border-0"><div class="card-body">
     <div class="text-muted small">Costo Acumulado Mantenimiento</div>
-    <div class="fs-4 fw-bold text-primary">${{ costo_total_parque|floatformat:0 }}</div>
+    <div class="fs-4 fw-bold text-primary">{{ costo_total_parque|cop }}</div>
   </div></div></div>
   <div class="col-md-3"><div class="card shadow-sm border-0"><div class="card-body">
     <div class="text-muted small">Horas de Parada Acumuladas</div>
@@ -71,7 +72,7 @@
             {% else %}-{% endif %}
           </td>
           <td class="text-end">{{ f.horas_parada_acumuladas|floatformat:1 }} h</td>
-          <td class="text-end fw-semibold">${{ f.costo_acumulado|floatformat:0 }}</td>
+          <td class="text-end fw-semibold">{{ f.costo_acumulado|cop }}</td>
           <td class="text-end">
             <a href="{% url 'core:hoja_vida_detail' f.maquina.pk %}" class="btn btn-outline-primary btn-sm">Ver Hoja de Vida</a>
           </td>

@@ -6,6 +6,7 @@ from django.urls import reverse
 
 from .models import (
     AjusteConteoFisico,
+    AuditLog,
     CatalogoMaterial,
     Cliente,
     CotizacionComercial,
@@ -856,3 +857,1289 @@ class Sprint6ReportesExcelICSTests(TestCase):
         self.client.force_login(self.gerencia)
         self.assertEqual(self.client.get(reverse("core:informe_semanal")).status_code, 200)
         self.assertEqual(self.client.get(reverse("core:auditoria_list")).status_code, 200)
+
+
+class Fase1DespiecesTrazabilidadYAvanceTests(TestCase):
+    def setUp(self):
+        from .models import ComponenteConjunto, Conjunto
+
+        self.admin = Usuario.objects.create_user(
+            username="admin_f1", password="Password123!", rol=Usuario.Rol.ADMINISTRADOR
+        )
+        self.supervisor = Usuario.objects.create_user(
+            username="sup_f1", password="Password123!", rol=Usuario.Rol.SUPERVISOR_PRODUCCION
+        )
+        self.almacen = Usuario.objects.create_user(
+            username="alm_f1", password="Password123!", rol=Usuario.Rol.ALMACENISTA
+        )
+        self.gerencia = Usuario.objects.create_user(
+            username="ger_f1", password="Password123!", rol=Usuario.Rol.GERENCIA_COMERCIAL
+        )
+
+        self.cliente = Cliente.objects.create(
+            codigo="CLI-F1", razon_social="Cliente Industrial Fase 1", identificacion_fiscal="900555111-1"
+        )
+        self.destino = UbicacionDestino.objects.create(
+            cliente=self.cliente,
+            codigo_ubicacion="DEST-F1",
+            nombre_destino="Planta Genérica Norte",
+            municipio="Municipio A",
+            departamento="Departamento A",
+        )
+        self.cot = CotizacionComercial.objects.create(
+            codigo_cotizacion="COT-F1",
+            version=1,
+            cliente=self.cliente,
+            destino=self.destino,
+            fecha_emision=date(2026, 5, 1),
+            numero_orden_servicio="OS-F1-01",
+            valor_venta_sin_iva=Decimal("10000000.00"),
+            estado=CotizacionComercial.Estado.APROBADA,
+            creado_por=self.gerencia,
+        )
+        self.op = OrdenProduccion.objects.create(
+            codigo_op="OP-F1-001",
+            cotizacion=self.cot,
+            cliente=self.cliente,
+            destino=self.destino,
+            fecha_inicio=date(2026, 5, 2),
+            fecha_compromiso_entrega=date(2026, 5, 20),
+            valor_venta_aprobado=Decimal("10000000.00"),
+            estado=OrdenProduccion.Estado.PROGRAMADA,
+        )
+
+        self.pt_a = CatalogoMaterial.objects.create(
+            codigo_nuevo="PT-F1-A",
+            descripcion="Pieza Estructural Tipo A",
+            descripcion_canonica="PIEZA ESTRUCTURAL TIPO A",
+            categoria=CatalogoMaterial.Categoria.PRODUCTO_TERMINADO,
+            unidad_medida=CatalogoMaterial.UnidadMedida.UND,
+            costo_referencia=Decimal("100000.00"),
+        )
+        self.pt_b = CatalogoMaterial.objects.create(
+            codigo_nuevo="PT-F1-B",
+            descripcion="Soporte Metálico Tipo B",
+            descripcion_canonica="SOPORTE METALICO TIPO B",
+            categoria=CatalogoMaterial.Categoria.PRODUCTO_TERMINADO,
+            unidad_medida=CatalogoMaterial.UnidadMedida.UND,
+            costo_referencia=Decimal("50000.00"),
+        )
+        self.pt_c = CatalogoMaterial.objects.create(
+            codigo_nuevo="PT-F1-C",
+            descripcion="Anclaje Adicional Tipo C",
+            descripcion_canonica="ANCLAJE ADICIONAL TIPO C",
+            categoria=CatalogoMaterial.Categoria.PRODUCTO_TERMINADO,
+            unidad_medida=CatalogoMaterial.UnidadMedida.UND,
+            costo_referencia=Decimal("25000.00"),
+        )
+
+        self.conjunto = Conjunto.objects.create(
+            codigo="KIT-F1-01",
+            nombre="Conjunto Modular Genérico",
+            descripcion="Plantilla reutilizable de prueba",
+            activo=True,
+        )
+        ComponenteConjunto.objects.create(
+            conjunto=self.conjunto,
+            material=self.pt_a,
+            cantidad_base=Decimal("2.0000"),
+            cantidad_fija=Decimal("1.0000"),
+        )
+        ComponenteConjunto.objects.create(
+            conjunto=self.conjunto,
+            material=self.pt_b,
+            cantidad_base=Decimal("3.0000"),
+            cantidad_fija=Decimal("0.0000"),
+        )
+
+    def test_explosion_conjunto_no_duplica_kardex_ni_costos_y_deja_trazabilidad(self):
+        from .models import HistorialCambioItemOrden
+        from .services_produccion import explotar_conjunto_en_orden
+
+        res = explotar_conjunto_en_orden(
+            orden=self.op,
+            conjunto=self.conjunto,
+            cantidad_kits=Decimal("2.00"),
+            motivo="Carga inicial desde plantilla",
+            usuario=self.admin,
+        )
+        self.assertEqual(res["creados"], 2)
+        self.assertEqual(res["acumulados"], 0)
+        # NO debe generar salidas en Kardex
+        self.assertEqual(MovimientoInventario.objects.count(), 0)
+
+        item_a = ItemOrdenProduccion.objects.get(orden=self.op, producto=self.pt_a)
+        item_b = ItemOrdenProduccion.objects.get(orden=self.op, producto=self.pt_b)
+        # (2 * 2) + 1 fijo = 5 ; (3 * 2) + 0 = 6
+        self.assertEqual(item_a.cantidad_ofertada, Decimal("5.00"))
+        self.assertEqual(item_b.cantidad_ofertada, Decimal("6.00"))
+        self.assertEqual(item_a.cantidad_pendiente, Decimal("5.00"))
+        # Costo exacto sin duplicaciones: (5 * 100.000) + (6 * 50.000) = 800.000
+        self.assertEqual(self.op.calcular_rentabilidad()["costo_piezas_neto"], Decimal("800000.00"))
+
+        # Trazabilidad en HistorialCambioItemOrden y AuditLog
+        hist = HistorialCambioItemOrden.objects.filter(
+            orden=self.op, tipo_cambio=HistorialCambioItemOrden.TipoCambio.EXPLOSION_CONJUNTO
+        )
+        self.assertEqual(hist.count(), 2)
+        self.assertTrue(hist.filter(conjunto_origen=self.conjunto, producto=self.pt_a).exists())
+        self.assertTrue(AuditLog.objects.filter(accion="EXPLOTAR_CONJUNTO_OP", objeto_id=str(self.op.pk)).exists())
+
+    def test_modificacion_pedido_activo_trazabilidad_y_proteccion_fabricado(self):
+        from .models import HistorialCambioItemOrden
+        from .services_produccion import (
+            agregar_item_orden,
+            ajustar_cantidad_item_orden,
+            eliminar_item_orden,
+            registrar_produccion_item,
+        )
+
+        item_a = agregar_item_orden(
+            orden=self.op,
+            producto=self.pt_a,
+            cantidad_ofertada=Decimal("10.00"),
+            motivo="Ítem inicial",
+            usuario=self.admin,
+        )
+        item_c = agregar_item_orden(
+            orden=self.op,
+            producto=self.pt_c,
+            cantidad_ofertada=Decimal("4.00"),
+            motivo="Ítem adicional",
+            usuario=self.admin,
+        )
+
+        # Motivo obligatorio al ajustar
+        with self.assertRaises(ValidationError):
+            ajustar_cantidad_item_orden(
+                item=item_a, nueva_cantidad=Decimal("12.00"), motivo="   ", usuario=self.admin
+            )
+
+        # Ajuste válido con trazabilidad
+        item_a = ajustar_cantidad_item_orden(
+            item=item_a, nueva_cantidad=Decimal("12.00"), motivo="Cambio de alcance cliente", usuario=self.admin
+        )
+        self.assertEqual(item_a.cantidad_ofertada, Decimal("12.00"))
+        self.assertEqual(item_a.costo_total_linea, Decimal("1200000.00"))
+
+        # Reportamos 5 unidades fabricadas
+        registrar_produccion_item(item=item_a, cantidad_reportada=Decimal("5.00"), usuario=self.supervisor)
+        item_a.refresh_from_db()
+        self.assertEqual(item_a.cantidad_fabricada, Decimal("5.00"))
+        self.assertEqual(item_a.cantidad_pendiente, Decimal("7.00"))
+
+        # No permite bajar cantidad_ofertada por debajo de lo fabricado (5)
+        with self.assertRaises(ValidationError):
+            ajustar_cantidad_item_orden(
+                item=item_a, nueva_cantidad=Decimal("4.00"), motivo="Reducción inválida", usuario=self.admin
+            )
+
+        # No permite eliminar ítem que ya tiene fabricación reportada
+        with self.assertRaises(ValidationError):
+            eliminar_item_orden(item=item_a, motivo="Intento borrado con avance", usuario=self.admin)
+
+        # Sí permite eliminar ítem sin fabricación y conserva trazabilidad histórica
+        eliminar_item_orden(item=item_c, motivo="Retirado de la oferta", usuario=self.admin)
+        self.assertFalse(ItemOrdenProduccion.objects.filter(pk=item_c.pk).exists())
+        self.assertTrue(
+            HistorialCambioItemOrden.objects.filter(
+                orden=self.op,
+                producto=self.pt_c,
+                tipo_cambio=HistorialCambioItemOrden.TipoCambio.ELIMINADO,
+                cantidad_anterior=Decimal("4.00"),
+                cantidad_nueva=Decimal("0.00"),
+            ).exists()
+        )
+
+    def test_avance_fabricacion_descuenta_oferta_y_bloquea_sobreproduccion_sin_confirmacion(self):
+        from .models import ReporteProduccionItem
+        from .services_produccion import agregar_item_orden, registrar_produccion_item
+
+        item = agregar_item_orden(
+            orden=self.op,
+            producto=self.pt_a,
+            cantidad_ofertada=Decimal("10.00"),
+            usuario=self.admin,
+        )
+
+        # Avance parcial: 6 fabricadas -> 4 pendientes, OP pasa a EN_PROCESO
+        rep1, item = registrar_produccion_item(
+            item=item,
+            cantidad_reportada=Decimal("6.00"),
+            fecha_reporte=date(2026, 5, 5),
+            usuario=self.supervisor,
+        )
+        self.op.refresh_from_db()
+        self.assertEqual(self.op.estado, OrdenProduccion.Estado.EN_PROCESO)
+        self.assertFalse(rep1.es_sobreproduccion_confirmada)
+        self.assertEqual(item.cantidad_fabricada, Decimal("6.00"))
+        self.assertEqual(item.cantidad_pendiente, Decimal("4.00"))
+        self.assertEqual(item.porcentaje_avance, Decimal("60.00"))
+
+        # Bloqueo de sobreproducción accidental (6 + 5 = 11 > 10) sin confirmación
+        with self.assertRaises(ValidationError):
+            registrar_produccion_item(
+                item=item,
+                cantidad_reportada=Decimal("5.00"),
+                confirmar_sobreproduccion=False,
+                usuario=self.supervisor,
+            )
+        item.refresh_from_db()
+        self.assertEqual(item.cantidad_fabricada, Decimal("6.00"))
+
+        # Con confirmación pero sin justificación también bloquea
+        with self.assertRaises(ValidationError):
+            registrar_produccion_item(
+                item=item,
+                cantidad_reportada=Decimal("5.00"),
+                confirmar_sobreproduccion=True,
+                justificacion_sobreproduccion="",
+                usuario=self.supervisor,
+            )
+
+        # Con confirmación explícita y justificación sí permite y deja evidencia
+        rep2, item = registrar_produccion_item(
+            item=item,
+            cantidad_reportada=Decimal("5.00"),
+            confirmar_sobreproduccion=True,
+            justificacion_sobreproduccion="Stock de respaldo autorizado por ingeniería",
+            usuario=self.supervisor,
+        )
+        self.assertTrue(rep2.es_sobreproduccion_confirmada)
+        self.assertEqual(item.cantidad_fabricada, Decimal("11.00"))
+        self.assertEqual(item.cantidad_pendiente, Decimal("0.00"))
+        self.assertEqual(item.cantidad_excedente, Decimal("1.00"))
+        self.assertEqual(ReporteProduccionItem.objects.filter(item_orden=item).count(), 2)
+        # Cero movimientos duplicados en Kardex
+        self.assertEqual(MovimientoInventario.objects.count(), 0)
+
+    def test_rbac_fase1_solo_admin_modifica_op_y_supervisor_reporta_produccion(self):
+        from .services_produccion import agregar_item_orden
+
+        item = agregar_item_orden(
+            orden=self.op,
+            producto=self.pt_a,
+            cantidad_ofertada=Decimal("10.00"),
+            usuario=self.admin,
+        )
+
+        url_edit_op = reverse("core:orden_update", kwargs={"pk": self.op.pk})
+        url_detail_op = reverse("core:orden_detail", kwargs={"pk": self.op.pk})
+        url_explotar = reverse("core:orden_explotar_conjunto", kwargs={"pk": self.op.pk})
+        url_ajustar = reverse("core:orden_item_ajustar", kwargs={"pk": self.op.pk, "item_pk": item.pk})
+        url_eliminar = reverse("core:orden_item_eliminar", kwargs={"pk": self.op.pk, "item_pk": item.pk})
+        url_reportar = reverse("core:orden_item_reportar_produccion", kwargs={"pk": self.op.pk, "item_pk": item.pk})
+
+        # Supervisor, Gerencia y Almacenista reciben HTTP 403 al intentar modificar la OP
+        for usr in (self.supervisor, self.gerencia, self.almacen):
+            self.client.force_login(usr)
+            self.assertEqual(self.client.get(url_edit_op).status_code, 403)
+            self.assertEqual(self.client.post(url_detail_op, {}).status_code, 403)
+            self.assertEqual(
+                self.client.post(url_explotar, {"conjunto": self.conjunto.pk, "cantidad": "1"}).status_code, 403
+            )
+            self.assertEqual(
+                self.client.post(url_ajustar, {"cantidad_ofertada": "12", "motivo": "Intento"}).status_code, 403
+            )
+            self.assertEqual(self.client.post(url_eliminar, {"motivo": "Intento"}).status_code, 403)
+
+        # Reportar avance: Almacenista y Gerencia bloqueados (403); Supervisor sí autorizado (302)
+        for usr in (self.almacen, self.gerencia):
+            self.client.force_login(usr)
+            self.assertEqual(self.client.post(url_reportar, {"cantidad_reportada": "2"}).status_code, 403)
+
+        self.client.force_login(self.supervisor)
+        resp_sup = self.client.post(url_reportar, {"cantidad_reportada": "3", "fecha_reporte": "2026-05-06"})
+        self.assertEqual(resp_sup.status_code, 302)
+        item.refresh_from_db()
+        self.assertEqual(item.cantidad_fabricada, Decimal("3.00"))
+        self.assertEqual(item.cantidad_pendiente, Decimal("7.00"))
+
+        # Conjuntos maestros: Almacen y Gerencia no pueden crear (403); Supervisor sí (200)
+        url_conj_new = reverse("core:conjunto_create")
+        self.client.force_login(self.almacen)
+        self.assertEqual(self.client.get(url_conj_new).status_code, 403)
+        self.client.force_login(self.gerencia)
+        self.assertEqual(self.client.get(url_conj_new).status_code, 403)
+        self.client.force_login(self.supervisor)
+        self.assertEqual(self.client.get(url_conj_new).status_code, 200)
+
+        # Administrador SÍ puede editar OP, explotar conjunto y ajustar ítems
+        self.client.force_login(self.admin)
+        self.assertEqual(self.client.get(url_edit_op).status_code, 200)
+        resp_adj = self.client.post(
+            url_ajustar, {"cantidad_ofertada": "15", "motivo": "Ampliación aprobada"}
+        )
+        self.assertEqual(resp_adj.status_code, 302)
+        item.refresh_from_db()
+        self.assertEqual(item.cantidad_ofertada, Decimal("15.00"))
+        self.assertEqual(item.cantidad_pendiente, Decimal("12.00"))
+
+    def test_orden_detail_renderiza_sin_errores_por_rol_rbac(self):
+        from .services_produccion import agregar_item_orden
+
+        agregar_item_orden(
+            orden=self.op,
+            producto=self.pt_a,
+            cantidad_ofertada=Decimal("10.00"),
+            usuario=self.admin,
+        )
+        url_op = reverse("core:orden_detail", kwargs={"pk": self.op.pk})
+        url_conj = reverse("core:conjunto_detail", kwargs={"pk": self.conjunto.pk})
+
+        # Admin ve panel de explosión, botón Editar OP y botón Reportar
+        self.client.force_login(self.admin)
+        r_admin = self.client.get(url_op)
+        self.assertEqual(r_admin.status_code, 200)
+        self.assertContains(r_admin, "Editar OP")
+        self.assertContains(r_admin, "Solo Administrador")
+        self.assertContains(r_admin, "Reportar")
+
+        # Supervisor NO ve Editar OP ni panel de explosión, SÍ ve Reportar
+        self.client.force_login(self.supervisor)
+        r_sup = self.client.get(url_op)
+        self.assertEqual(r_sup.status_code, 200)
+        self.assertNotContains(r_sup, "Editar OP")
+        self.assertNotContains(r_sup, "Solo Administrador")
+        self.assertContains(r_sup, "Reportar")
+
+        # Almacenista y Gerencia ven la OP (200) pero sin controles de modificación ni de reporte
+        for usr in (self.almacen, self.gerencia):
+            self.client.force_login(usr)
+            r = self.client.get(url_op)
+            self.assertEqual(r.status_code, 200)
+            self.assertNotContains(r, "Editar OP")
+            self.assertNotContains(r, "modalReportarProduccion")
+            self.assertEqual(self.client.get(url_conj).status_code, 200)
+
+class Fase2PlanosTecnicosTests(TestCase):
+    def setUp(self):
+        import tempfile
+
+        self._tmp_media = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp_media.cleanup)
+        self._override = self.settings(MEDIA_ROOT=self._tmp_media.name)
+        self._override.enable()
+        self.addCleanup(self._override.disable)
+
+        self.admin = Usuario.objects.create_user("f2_admin", password="Password123!", rol=Usuario.Rol.ADMINISTRADOR)
+        self.gerencia = Usuario.objects.create_user("f2_ger", password="Password123!", rol=Usuario.Rol.GERENCIA_COMERCIAL)
+        self.supervisor = Usuario.objects.create_user("f2_sup", password="Password123!", rol=Usuario.Rol.SUPERVISOR_PRODUCCION)
+        self.almacen = Usuario.objects.create_user("f2_alm", password="Password123!", rol=Usuario.Rol.ALMACENISTA)
+
+        self.pt = CatalogoMaterial.objects.create(
+            codigo_nuevo="PT-F2-01",
+            descripcion="Soporte Principal F2",
+            descripcion_canonica="SOPORTE PRINCIPAL F2",
+            categoria=CatalogoMaterial.Categoria.PRODUCTO_TERMINADO,
+            costo_referencia=Decimal("120000.00"),
+        )
+        self.mp = CatalogoMaterial.objects.create(
+            codigo_nuevo="MP-F2-01",
+            descripcion="Lámina Acero F2",
+            descripcion_canonica="LAMINA ACERO F2",
+            categoria=CatalogoMaterial.Categoria.MATERIA_PRIMA,
+            costo_referencia=Decimal("40000.00"),
+        )
+        DespieceBOM.objects.create(
+            producto_terminado=self.pt,
+            insumo=self.mp,
+            cantidad_unitaria=Decimal("1.5000"),
+        )
+
+    def _pdf_file(self, name="plano.pdf"):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        return SimpleUploadedFile(name, b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF\n", content_type="application/pdf")
+
+    def _png_file(self, name="plano.png"):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        return SimpleUploadedFile(name, b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR", content_type="image/png")
+
+    def _jpg_file(self, name="plano.jpg"):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        return SimpleUploadedFile(name, b"\xff\xd8\xff\xe0\x00\x10JFIF", content_type="image/jpeg")
+
+    def test_validacion_estricta_formatos_y_cabeceras_plano(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        # Formatos permitidos: .pdf, .png, .jpg
+        for archivo in (self._pdf_file(), self._png_file(), self._jpg_file()):
+            self.pt.plano_tecnico = archivo
+            self.pt.version_plano = "Rev. 01"
+            self.pt.full_clean()
+
+        # Extensión prohibida (.txt, .svg, .jpeg)
+        for bad_name, bad_bytes in (
+            ("malicioso.exe", b"MZ\x90\x00"),
+            ("vector.svg", b"<svg></svg>"),
+            ("foto.jpeg", b"\xff\xd8\xff\xe0\x00\x10JFIF"),
+            ("falso.pdf", b"esto no es un pdf real"),
+        ):
+            self.pt.plano_tecnico = SimpleUploadedFile(bad_name, bad_bytes)
+            with self.assertRaises(ValidationError):
+                self.pt.full_clean()
+
+    def test_subida_visualizacion_protegida_rbac_y_botones_ui(self):
+        cli = Cliente.objects.create(
+            codigo="CLI-F2", razon_social="Cliente Plano S.A.S.", identificacion_fiscal="903333444-5"
+        )
+        dest = UbicacionDestino.objects.create(
+            cliente=cli,
+            codigo_ubicacion="DEST-F2",
+            nombre_destino="Planta Este",
+            municipio="Municipio C",
+            departamento="Valle",
+        )
+        cot = CotizacionComercial.objects.create(
+            codigo_cotizacion="COT-F2",
+            version=1,
+            cliente=cli,
+            destino=dest,
+            fecha_emision=date.today(),
+            numero_orden_servicio="OS-F2-01",
+            valor_venta_sin_iva=Decimal("2000000.00"),
+            estado=CotizacionComercial.Estado.APROBADA,
+            creado_por=self.gerencia,
+        )
+        op = OrdenProduccion.objects.create(
+            codigo_op="OP-F2-001",
+            cotizacion=cot,
+            cliente=cli,
+            destino=dest,
+            fecha_inicio=date.today(),
+            fecha_compromiso_entrega=date.today() + timedelta(days=7),
+            valor_venta_aprobado=Decimal("2000000.00"),
+        )
+        ItemOrdenProduccion.objects.create(
+            orden=op, producto=self.pt, cantidad_ofertada=Decimal("5.00"), costo_unitario_bom=Decimal("120000.00")
+        )
+
+        url_edit = reverse("core:material_update", kwargs={"pk": self.pt.pk})
+        url_ver = reverse("core:material_ver_plano", kwargs={"pk": self.pt.pk})
+
+        # Sin plano todavía -> 404 para usuario autenticado
+        self.client.force_login(self.supervisor)
+        self.assertEqual(self.client.get(url_ver).status_code, 404)
+
+        # GERENCIA no puede subir/editar planos en catálogo (HTTP 403)
+        self.client.force_login(self.gerencia)
+        self.assertEqual(self.client.get(url_edit).status_code, 403)
+
+        # SUPERVISOR sube plano PDF + Rev. 01 mediante MaterialUpdateView
+        self.client.force_login(self.supervisor)
+        resp_up = self.client.post(
+            url_edit,
+            {
+                "codigo_nuevo": self.pt.codigo_nuevo,
+                "descripcion": self.pt.descripcion,
+                "categoria": self.pt.categoria,
+                "unidad_medida": self.pt.unidad_medida,
+                "peso_unitario_kg": "12.500",
+                "costo_referencia": "120000.00",
+                "stock_minimo": "0.00",
+                "version_plano": "Rev. 01",
+                "activo": "on",
+                "plano_tecnico": self._pdf_file("soporte_f2.pdf"),
+            },
+        )
+        self.assertEqual(resp_up.status_code, 302)
+        self.pt.refresh_from_db()
+        self.assertTrue(self.pt.tiene_plano)
+        self.assertEqual(self.pt.version_plano, "Rev. 01")
+        self.assertEqual(self.pt.tipo_plano, "pdf")
+
+        # Usuario anónimo bloqueado (redirige a login)
+        self.client.logout()
+        self.assertEqual(self.client.get(url_ver).status_code, 302)
+
+        # Los 4 roles RBAC autenticados pueden visualizar el plano con headers seguros
+        for usr in (self.admin, self.supervisor, self.almacen, self.gerencia):
+            self.client.force_login(usr)
+            resp_plano = self.client.get(url_ver)
+            self.assertEqual(resp_plano.status_code, 200)
+            self.assertEqual(resp_plano["Content-Type"], "application/pdf")
+            self.assertEqual(resp_plano["X-Frame-Options"], "SAMEORIGIN")
+            self.assertTrue(resp_plano["Content-Disposition"].startswith("inline;"))
+            resp_plano.close()
+
+        # Botón "Ver Plano" y "Rev. 01" visibles en Catálogo, BOM y Orden de Producción
+        self.client.force_login(self.supervisor)
+        for url in (
+            reverse("core:material_list"),
+            reverse("core:bom_list"),
+            reverse("core:orden_detail", kwargs={"pk": op.pk}),
+        ):
+            r = self.client.get(url)
+            self.assertEqual(r.status_code, 200)
+            self.assertContains(r, "Ver Plano")
+            self.assertContains(r, "Rev. 01")
+            self.assertContains(r, url_ver)
+
+
+class MejorasMetalMecanicasYDespiecePTTests(TestCase):
+    def setUp(self):
+        from .models import ComponenteConjunto, Conjunto
+
+        self.admin = Usuario.objects.create_user("mm_admin", password="Password123!", rol=Usuario.Rol.ADMINISTRADOR)
+        self.gerencia = Usuario.objects.create_user("mm_ger", password="Password123!", rol=Usuario.Rol.GERENCIA_COMERCIAL)
+        self.supervisor = Usuario.objects.create_user("mm_sup", password="Password123!", rol=Usuario.Rol.SUPERVISOR_PRODUCCION)
+        self.almacen = Usuario.objects.create_user("mm_alm", password="Password123!", rol=Usuario.Rol.ALMACENISTA)
+
+        self.cli = Cliente.objects.create(
+            codigo="CLI-MM", razon_social="Industria Genérica S.A.S.", identificacion_fiscal="904444555-6"
+        )
+        self.dest = UbicacionDestino.objects.create(
+            cliente=self.cli,
+            codigo_ubicacion="DEST-MM",
+            nombre_destino="Zona Industrial Norte",
+            municipio="Municipio D",
+            departamento="Cundinamarca",
+        )
+        self.cot1 = CotizacionComercial.objects.create(
+            codigo_cotizacion="COT-MM-1",
+            version=1,
+            cliente=self.cli,
+            destino=self.dest,
+            fecha_emision=date.today(),
+            numero_orden_servicio="OS-MM-01",
+            valor_venta_sin_iva=Decimal("5000000.00"),
+            estado=CotizacionComercial.Estado.APROBADA,
+            creado_por=self.gerencia,
+        )
+        self.cot2 = CotizacionComercial.objects.create(
+            codigo_cotizacion="COT-MM-2",
+            version=1,
+            cliente=self.cli,
+            destino=self.dest,
+            fecha_emision=date.today(),
+            numero_orden_servicio="OS-MM-02",
+            valor_venta_sin_iva=Decimal("4000000.00"),
+            estado=CotizacionComercial.Estado.APROBADA,
+            creado_por=self.gerencia,
+        )
+        self.op1 = OrdenProduccion.objects.create(
+            codigo_op="OP-MM-001",
+            cotizacion=self.cot1,
+            cliente=self.cli,
+            destino=self.dest,
+            fecha_inicio=date.today(),
+            fecha_compromiso_entrega=date.today() + timedelta(days=10),
+            valor_venta_aprobado=Decimal("5000000.00"),
+        )
+        self.op2 = OrdenProduccion.objects.create(
+            codigo_op="OP-MM-002",
+            cotizacion=self.cot2,
+            cliente=self.cli,
+            destino=self.dest,
+            fecha_inicio=date.today(),
+            fecha_compromiso_entrega=date.today() + timedelta(days=12),
+            valor_venta_aprobado=Decimal("4000000.00"),
+        )
+
+        # Tubo comercial de 6.00 m a $60.000 -> costo proporcional $10.000/m
+        self.tubo_6m = CatalogoMaterial.objects.create(
+            codigo_nuevo="MP-TUBO-6M",
+            descripcion="Tubo Estructural 2x2 x 6m",
+            descripcion_canonica="TUBO ESTRUCTURAL 2X2 X 6M",
+            categoria=CatalogoMaterial.Categoria.MATERIA_PRIMA,
+            unidad_medida=CatalogoMaterial.UnidadMedida.MT,
+            unidad_compra=CatalogoMaterial.UnidadCompra.TUBO,
+            longitud_o_cantidad_comercial=Decimal("6.0000"),
+            unidad_consumo=CatalogoMaterial.UnidadMedida.MT,
+            merma_corte_kerf=Decimal("0.0000"),
+            umbral_minimo_retal=Decimal("0.5000"),
+            costo_referencia=Decimal("60000.00"),
+        )
+        self.tornillo = CatalogoMaterial.objects.create(
+            codigo_nuevo="TOR-MM-01",
+            descripcion="Tornillo Hexagonal M10",
+            descripcion_canonica="TORNILLO HEXAGONAL M10",
+            categoria=CatalogoMaterial.Categoria.TORNILLERIA,
+            unidad_medida=CatalogoMaterial.UnidadMedida.UND,
+            costo_referencia=Decimal("1500.00"),
+        )
+        self.pt1 = CatalogoMaterial.objects.create(
+            codigo_nuevo="PT-MM-01",
+            descripcion="Bastidor Modular",
+            descripcion_canonica="BASTIDOR MODULAR",
+            categoria=CatalogoMaterial.Categoria.PRODUCTO_TERMINADO,
+            unidad_medida=CatalogoMaterial.UnidadMedida.UND,
+            costo_referencia=Decimal("100000.00"),
+        )
+        self.pt2 = CatalogoMaterial.objects.create(
+            codigo_nuevo="PT-MM-02",
+            descripcion="Soporte Anclaje",
+            descripcion_canonica="SOPORTE ANCLAJE",
+            categoria=CatalogoMaterial.Categoria.PRODUCTO_TERMINADO,
+            unidad_medida=CatalogoMaterial.UnidadMedida.UND,
+            costo_referencia=Decimal("50000.00"),
+        )
+        self.conjunto = Conjunto.objects.create(
+            codigo="KIT-MM",
+            nombre="Kit Estructural Modular",
+            activo=True,
+        )
+        ComponenteConjunto.objects.create(conjunto=self.conjunto, material=self.pt1, cantidad_base=Decimal("2.0000"))
+        ComponenteConjunto.objects.create(conjunto=self.conjunto, material=self.pt2, cantidad_base=Decimal("1.0000"))
+
+    def test_formato_moneda_colombiana_independiente_locale(self):
+        from django.template import Context, Template
+        from .templatetags.moneda import cop, cop_dec
+
+        self.assertEqual(cop(6500), "$6.500")
+        self.assertEqual(cop(Decimal("1175000.00")), "$1.175.000")
+        self.assertEqual(cop(Decimal("-125000")), "-$125.000")
+        self.assertEqual(cop(None), "$0")
+        self.assertEqual(cop(Decimal("6500.50"), 2), "$6.500,50")
+        self.assertEqual(cop_dec(Decimal("6500.5")), "$6.500,50")
+
+        tpl = Template("{% load moneda %}{{ a|cop }} | {{ b|cop }} | {{ c|cop_dec }}")
+        rendered = tpl.render(Context({"a": 6500, "b": Decimal("1175000"), "c": Decimal("6500.25")}))
+        self.assertEqual(rendered, "$6.500 | $1.175.000 | $6.500,25")
+
+        # Verificar que el catálogo renderiza con separador de miles
+        self.client.force_login(self.supervisor)
+        resp = self.client.get(reverse("core:material_list"))
+        self.assertContains(resp, "$60.000")
+
+    def test_rendimiento_unidad_comercial_y_kerf(self):
+        from .services_retales import calcular_rendimiento_material
+
+        self.assertEqual(self.tubo_6m.costo_unitario_consumo, Decimal("10000.00"))
+
+        # Tubo de 6 m -> 2 piezas exactas de 3 m (sobrante = 0)
+        r_exacto = calcular_rendimiento_material(
+            material=self.tubo_6m, medida_pieza=Decimal("3.00"), cantidad_piezas=2
+        )
+        self.assertEqual(r_exacto["piezas_por_unidad"], 2)
+        self.assertEqual(r_exacto["unidades_comerciales_requeridas"], 1)
+        self.assertEqual(r_exacto["sobrante_ultima_unidad"], Decimal("0.0000"))
+        self.assertEqual(r_exacto["costo_proporcional_por_pieza"], Decimal("30000.00"))
+        self.assertFalse(r_exacto["es_retal_aprovechable"])
+
+        # Corte con sobrante aprovechable: 1 pieza de 3.50 m -> sobrante 2.50 m >= 0.50 m
+        r_retal = calcular_rendimiento_material(
+            material=self.tubo_6m, medida_pieza=Decimal("3.50"), cantidad_piezas=1
+        )
+        self.assertEqual(r_retal["piezas_por_unidad"], 1)
+        self.assertEqual(r_retal["sobrante_ultima_unidad"], Decimal("2.5000"))
+        self.assertTrue(r_retal["es_retal_aprovechable"])
+        self.assertEqual(r_retal["valor_retal_estimado"], Decimal("25000.00"))
+
+        # Corte con kerf de 5 mm (0.005 m): en 6 m NO caben 3 piezas de 2 m (3*2 + 2*0.005 = 6.01 > 6)
+        r_kerf = calcular_rendimiento_material(
+            material=self.tubo_6m,
+            medida_pieza=Decimal("2.00"),
+            cantidad_piezas=3,
+            kerf_override=Decimal("0.0050"),
+        )
+        self.assertEqual(r_kerf["piezas_por_unidad"], 2)
+        self.assertEqual(r_kerf["unidades_comerciales_requeridas"], 2)
+        self.assertEqual(r_kerf["sobrante_por_unidad_completa"], Decimal("1.9900"))
+
+        # Medida superior a la longitud comercial -> error
+        with self.assertRaises(ValidationError):
+            calcular_rendimiento_material(material=self.tubo_6m, medida_pieza=Decimal("6.50"))
+
+    def test_retales_credito_margen_sugerencia_y_reutilizacion_sin_duplicar_kardex(self):
+        from .models import RetalMaterial
+        from .services_retales import (
+            asignar_retal_a_orden,
+            buscar_retales_disponibles,
+            marcar_retal_merma_chatarra,
+            registrar_corte_y_retal,
+        )
+
+        ItemOrdenProduccion.objects.create(
+            orden=self.op1, producto=self.pt1, cantidad_ofertada=Decimal("10.00"), costo_unitario_bom=Decimal("100000.00")
+        )
+        ItemOrdenProduccion.objects.create(
+            orden=self.op2, producto=self.pt2, cantidad_ofertada=Decimal("5.00"), costo_unitario_bom=Decimal("50000.00")
+        )
+        kardex_antes = MovimientoInventario.objects.count()
+
+        # Sobrante < umbral (0.30 m < 0.50 m) -> merma cargada a OP1 (sin crédito)
+        res_merma = registrar_corte_y_retal(
+            material=self.tubo_6m,
+            orden_origen=self.op1,
+            medida_sobrante=Decimal("0.30"),
+            usuario=self.supervisor,
+        )
+        self.assertFalse(res_merma["creado"])
+        self.assertTrue(res_merma["es_merma"])
+        self.assertEqual(self.op1.calcular_rentabilidad()["costo_piezas_neto"], Decimal("1000000.00"))
+
+        # Sobrante >= umbral (2.50 m >= 0.50 m) -> crea Retal DISPONIBLE de $25.000 acreditado a OP1
+        res_ret = registrar_corte_y_retal(
+            material=self.tubo_6m,
+            orden_origen=self.op1,
+            medida_sobrante=Decimal("2.50"),
+            ubicacion_bodega="Rack A-1",
+            usuario=self.supervisor,
+        )
+        self.assertTrue(res_ret["creado"])
+        retal = res_ret["retal"]
+        self.assertEqual(retal.costo_proporcional, Decimal("25000.00"))
+        self.assertEqual(retal.estado, RetalMaterial.Estado.DISPONIBLE)
+        # OP1 descuenta $25.000 para no distorsionar margen 60 %
+        self.assertEqual(self.op1.calcular_rentabilidad()["costo_piezas_neto"], Decimal("975000.00"))
+
+        # Sugerencia Best-Fit encuentra el retal para una pieza de 1.50 m
+        sugeridos = list(buscar_retales_disponibles(self.tubo_6m, Decimal("1.50")))
+        self.assertEqual(len(sugeridos), 1)
+        self.assertEqual(sugeridos[0].pk, retal.pk)
+
+        # Consumo parcial en OP2 (1.50 m de 2.50 m) -> carga $15.000 neto a OP2 y crea sub-retal de 1.00 m ($10.000)
+        asig = asignar_retal_a_orden(
+            retal=retal,
+            orden_destino=self.op2,
+            medida_a_consumir=Decimal("1.50"),
+            usuario=self.almacen,
+        )
+        sub = asig["subretal_generado"]
+        self.assertIsNotNone(sub)
+        self.assertEqual(sub.medida_disponible, Decimal("1.0000"))
+        self.assertEqual(sub.costo_proporcional, Decimal("10000.00"))
+        # OP2 base = $250.000 + $25.000 (retal recibido) - $10.000 (subretal aprovechable) = $265.000
+        self.assertEqual(self.op2.calcular_rentabilidad()["costo_piezas_neto"], Decimal("265000.00"))
+        # Cero movimientos nuevos en Kardex
+        self.assertEqual(MovimientoInventario.objects.count(), kardex_antes)
+
+        # Marcar subretal como merma/chatarra revierte el crédito de $10.000 en OP2 -> $275.000
+        marcar_retal_merma_chatarra(retal=sub, motivo="Doblado en manejo", usuario=self.supervisor)
+        self.assertEqual(self.op2.calcular_rentabilidad()["costo_piezas_neto"], Decimal("275000.00"))
+
+    def test_traslados_piezas_fabricadas_mp_retal_y_conjunto_sin_duplicar_kardex(self):
+        from .services_logistica import (
+            trasladar_conjunto_entre_ordenes,
+            trasladar_materia_prima_entre_ordenes,
+            trasladar_pieza_entre_ordenes,
+            trasladar_retal_entre_ordenes,
+        )
+        from .services_produccion import explotar_conjunto_en_orden, registrar_produccion_item
+        from .services_retales import registrar_corte_y_retal
+
+        kardex_antes = MovimientoInventario.objects.count()
+        explotar_conjunto_en_orden(
+            orden=self.op1, conjunto=self.conjunto, cantidad_kits=Decimal("3"), usuario=self.admin
+        )
+        # OP1 tiene: pt1 = 6 ($600.000), pt2 = 3 ($150.000) -> total $750.000
+        it_pt1 = ItemOrdenProduccion.objects.get(orden=self.op1, producto=self.pt1)
+        registrar_produccion_item(item=it_pt1, cantidad_reportada=Decimal("4.00"), usuario=self.supervisor)
+        it_pt1.refresh_from_db()
+        self.assertEqual(it_pt1.cantidad_fabricada, Decimal("4.00"))
+
+        # 1) Traslado de pieza ya fabricada (2 ofertadas + 2 fabricadas de pt1 a OP2)
+        trasladar_pieza_entre_ordenes(
+            fecha_traslado=date.today(),
+            item_origen=it_pt1,
+            orden_destino=self.op2,
+            cantidad=Decimal("2.00"),
+            cantidad_fabricada_a_trasladar=Decimal("2.00"),
+            registrado_por=self.supervisor,
+            observaciones="Prioridad de entrega",
+        )
+        it_pt1.refresh_from_db()
+        it_pt1_dest = ItemOrdenProduccion.objects.get(orden=self.op2, producto=self.pt1)
+        self.assertEqual(it_pt1.cantidad_ofertada, Decimal("4.00"))
+        self.assertEqual(it_pt1.cantidad_fabricada, Decimal("2.00"))
+        self.assertEqual(it_pt1_dest.cantidad_ofertada, Decimal("2.00"))
+        self.assertEqual(it_pt1_dest.cantidad_fabricada, Decimal("2.00"))
+        # Sin doble ajuste en rentabilidad: OP1 = 4*100k + 3*50k = 550k; OP2 = 2*100k = 200k
+        self.assertEqual(self.op1.calcular_rentabilidad()["costo_piezas_neto"], Decimal("550000.00"))
+        self.assertEqual(self.op2.calcular_rentabilidad()["costo_piezas_neto"], Decimal("200000.00"))
+
+        # 2) Traslado de conjunto explotado (1x KIT-MM = 2 pt1 + 1 pt2) desde OP1 a OP2
+        trs_conj = trasladar_conjunto_entre_ordenes(
+            fecha_traslado=date.today(),
+            orden_origen=self.op1,
+            orden_destino=self.op2,
+            conjunto=self.conjunto,
+            cantidad_kits=Decimal("1"),
+            incluir_fabricadas=True,
+            registrado_por=self.supervisor,
+        )
+        self.assertEqual(len(trs_conj), 2)
+        # OP1 queda con 2 pt1 ($200k) + 2 pt2 ($100k) = $300k; OP2 queda con 4 pt1 ($400k) + 1 pt2 ($50k) = $450k
+        self.assertEqual(self.op1.calcular_rentabilidad()["costo_piezas_neto"], Decimal("300000.00"))
+        self.assertEqual(self.op2.calcular_rentabilidad()["costo_piezas_neto"], Decimal("450000.00"))
+
+        # 3) Traslado de materia prima asignada ($30.000 de OP1 a OP2)
+        trasladar_materia_prima_entre_ordenes(
+            fecha_traslado=date.today(),
+            orden_origen=self.op1,
+            orden_destino=self.op2,
+            material=self.tubo_6m,
+            cantidad=Decimal("3.00"),
+            registrado_por=self.supervisor,
+        )
+        self.assertEqual(self.op1.calcular_rentabilidad()["costo_piezas_neto"], Decimal("270000.00"))
+        self.assertEqual(self.op2.calcular_rentabilidad()["costo_piezas_neto"], Decimal("480000.00"))
+
+        # 4) Traslado de retal ($20.000 de OP1 a OP2) sin doble conteo
+        ret = registrar_corte_y_retal(
+            material=self.tubo_6m, orden_origen=self.op1, medida_sobrante=Decimal("2.00"), usuario=self.supervisor
+        )["retal"]
+        trasladar_retal_entre_ordenes(
+            fecha_traslado=date.today(), retal=ret, orden_destino=self.op2, registrado_por=self.supervisor
+        )
+        self.assertEqual(self.op1.calcular_rentabilidad()["costo_piezas_neto"], Decimal("250000.00"))
+        self.assertEqual(self.op2.calcular_rentabilidad()["costo_piezas_neto"], Decimal("500000.00"))
+
+        # CERO salidas duplicadas en Kardex en todo el flujo
+        self.assertEqual(MovimientoInventario.objects.count(), kardex_antes)
+
+    def test_despiece_pt_ordenado_anticircular_snapshot_inmutable_y_rbac(self):
+        from .models import DespieceItemOrden
+        from .services import obtener_costo_unitario_bom_producto
+        from .services_produccion import agregar_item_orden
+
+        # 1) Bloqueo de referencia circular directa (PT dentro de sí mismo)
+        bom_circular = DespieceBOM(
+            producto_terminado=self.pt1,
+            insumo=self.pt1,
+            orden=10,
+            cantidad_unitaria=Decimal("1.0000"),
+        )
+        with self.assertRaises(ValidationError):
+            bom_circular.full_clean()
+
+        # 2) Guardar despiece ordenado vía inlineformset_factory (POST HTTP)
+        url_desp = reverse("core:material_despiece", kwargs={"pk": self.pt1.pk})
+        post_data = {
+            "bom-TOTAL_FORMS": "2",
+            "bom-INITIAL_FORMS": "0",
+            "bom-MIN_NUM_FORMS": "0",
+            "bom-MAX_NUM_FORMS": "1000",
+            "bom-0-orden": "20",
+            "bom-0-insumo": str(self.tornillo.pk),
+            "bom-0-cantidad_unitaria": "4.0000",
+            "bom-0-unidad_consumo": "UND",
+            "bom-0-observacion": "Fijación final",
+            "bom-1-orden": "10",
+            "bom-1-insumo": str(self.tubo_6m.pk),
+            "bom-1-cantidad_unitaria": "3.0000",
+            "bom-1-unidad_consumo": "MT",
+            "bom-1-observacion": "Corte a 45°",
+        }
+        self.client.force_login(self.supervisor)
+        resp_post = self.client.post(url_desp, post_data)
+        self.assertEqual(resp_post.status_code, 302)
+
+        reglas = list(self.pt1.bom_componentes.all())
+        self.assertEqual(len(reglas), 2)
+        # Ordenado por campo 'orden': primero 10 (tubo), luego 20 (tornillo)
+        self.assertEqual(reglas[0].insumo, self.tubo_6m)
+        self.assertEqual(reglas[0].orden, 10)
+        self.assertEqual(reglas[1].insumo, self.tornillo)
+        self.assertEqual(reglas[1].orden, 20)
+
+        # Costo teórico exacto: (3 m * $10.000/m) + (4 und * $1.500) = $36.000
+        self.assertEqual(obtener_costo_unitario_bom_producto(self.pt1), Decimal("36000.00"))
+
+        # Verificar indicador en catálogo y vista detalle
+        resp_cat = self.client.get(reverse("core:material_list"))
+        self.assertContains(resp_cat, "2 insumos")
+        self.assertContains(resp_cat, "Ver / Editar Despiece")
+        resp_det = self.client.get(url_desp)
+        self.assertContains(resp_det, "$36.000")
+
+        # 3) Snapshot inmutable al agregar el PT a OP1: editar receta luego NO altera OP1
+        it_op1 = agregar_item_orden(
+            orden=self.op1, producto=self.pt1, cantidad_ofertada=Decimal("2.00"), usuario=self.admin
+        )
+        self.assertEqual(it_op1.costo_unitario_bom, Decimal("36000.00"))
+        self.assertEqual(it_op1.costo_total_linea, Decimal("72000.00"))
+        self.assertEqual(DespieceItemOrden.objects.filter(item_orden=it_op1).count(), 2)
+
+        # Modificamos receta maestra del PT (ahora requiere 5 m en vez de 3 m)
+        regla_tubo = DespieceBOM.objects.get(producto_terminado=self.pt1, insumo=self.tubo_6m)
+        regla_tubo.cantidad_unitaria = Decimal("5.0000")
+        regla_tubo.save()
+        self.assertEqual(obtener_costo_unitario_bom_producto(self.pt1), Decimal("56000.00"))
+
+        # OP1 conserva intacto su costo ($72.000) y su explosión snapshot (2 * 3 m = 6.00 m, NO 10 m)
+        it_op1.refresh_from_db()
+        self.assertEqual(it_op1.costo_total_linea, Decimal("72000.00"))
+        exp_op1 = {r["insumo"].codigo_nuevo: r["requerido"] for r in calcular_explosion_bom_orden(self.op1)}
+        self.assertEqual(exp_op1["MP-TUBO-6M"], Decimal("6.00"))
+
+        # 4) RBAC estricto de los 4 roles
+        url_retales = reverse("core:retal_list")
+        url_traslados = reverse("core:traslado_list")
+
+        self.client.force_login(self.almacen)
+        self.assertEqual(self.client.get(url_desp).status_code, 403)
+        self.assertEqual(self.client.post(url_desp, post_data).status_code, 403)
+        self.assertEqual(self.client.get(url_retales).status_code, 200)
+        self.assertEqual(self.client.post(url_traslados, {"tipo_formulario": "pieza"}).status_code, 403)
+
+        self.client.force_login(self.gerencia)
+        self.assertEqual(self.client.get(url_desp).status_code, 200)
+        self.assertEqual(self.client.post(url_desp, post_data).status_code, 403)
+        self.assertEqual(self.client.post(url_retales, {}).status_code, 403)
+
+        self.client.force_login(self.admin)
+        self.assertEqual(self.client.get(url_desp).status_code, 200)
+        self.assertEqual(self.client.get(url_retales).status_code, 200)
+
+
+class EndToEndOperacionCompletaTests(TestCase):
+    """
+    Simulación integral End-to-End en base de datos temporal de pruebas.
+    Verifica el ciclo completo: Catálogo comercial + BOM ordenado + Plano PDF -> Kardex ->
+    Conjunto + Orden A + Retal 2,50 m (margen sin distorsión) -> Orden B + Alerta Retal +
+    Traslado entre proyectos sin doble Kardex -> Avance / Bloqueo sobreproducción -> Moneda COP -> RBAC.
+    """
+
+    def setUp(self):
+        import tempfile
+
+        self._tmp_media = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp_media.cleanup)
+        self._override = self.settings(MEDIA_ROOT=self._tmp_media.name)
+        self._override.enable()
+        self.addCleanup(self._override.disable)
+
+        self.admin = Usuario.objects.create_user("e2e_admin", password="Password123!", rol=Usuario.Rol.ADMINISTRADOR)
+        self.gerencia = Usuario.objects.create_user("e2e_ger", password="Password123!", rol=Usuario.Rol.GERENCIA_COMERCIAL)
+        self.supervisor = Usuario.objects.create_user("e2e_sup", password="Password123!", rol=Usuario.Rol.SUPERVISOR_PRODUCCION)
+        self.almacen = Usuario.objects.create_user("e2e_alm", password="Password123!", rol=Usuario.Rol.ALMACENISTA)
+
+        self.cliente = Cliente.objects.create(
+            codigo="CLI-E2E",
+            razon_social="Cliente Industrial Simulado S.A.S.",
+            identificacion_fiscal="909888777-1",
+        )
+        self.destino = UbicacionDestino.objects.create(
+            cliente=self.cliente,
+            codigo_ubicacion="DEST-E2E",
+            nombre_destino="Planta Operativa Central",
+            municipio="Municipio E2E",
+            departamento="Cundinamarca",
+        )
+
+    def test_flujo_completo_end_to_end_verificable(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from .models import ComponenteConjunto, Conjunto, DespieceItemOrden, RetalMaterial
+        from .services import obtener_costo_unitario_bom_producto
+        from .services_logistica import trasladar_pieza_entre_ordenes
+        from .services_produccion import (
+            agregar_item_orden,
+            explotar_conjunto_en_orden,
+            registrar_produccion_item,
+        )
+        from .services_retales import (
+            asignar_retal_a_orden,
+            calcular_rendimiento_material,
+            obtener_alertas_retales_orden,
+            registrar_corte_y_retal,
+        )
+        from .templatetags.moneda import cop
+
+        # ------------------------------------------------------------------
+        # 1. Material comercial (Tubo 6,00 m a $60.000 -> $10.000/m),
+        #    PT con Despiece Técnico ordenado y Plano PDF válido
+        # ------------------------------------------------------------------
+        tubo = CatalogoMaterial.objects.create(
+            codigo_nuevo="MP-E2E-TUBO",
+            descripcion="Tubo Estructural E2E 6m",
+            descripcion_canonica="TUBO ESTRUCTURAL E2E 6M",
+            categoria=CatalogoMaterial.Categoria.MATERIA_PRIMA,
+            unidad_medida=CatalogoMaterial.UnidadMedida.MT,
+            unidad_compra=CatalogoMaterial.UnidadCompra.TUBO,
+            longitud_o_cantidad_comercial=Decimal("6.0000"),
+            unidad_consumo=CatalogoMaterial.UnidadMedida.MT,
+            merma_corte_kerf=Decimal("0.0000"),
+            umbral_minimo_retal=Decimal("0.5000"),
+            costo_referencia=Decimal("60000.00"),
+        )
+        self.assertEqual(tubo.costo_unitario_consumo, Decimal("10000.00"))
+        self.assertEqual(cop(tubo.costo_referencia), "$60.000")
+        self.assertEqual(cop(tubo.costo_unitario_consumo), "$10.000")
+
+        insumo_extra = CatalogoMaterial.objects.create(
+            codigo_nuevo="TOR-E2E-01",
+            descripcion="Tornillo Anclaje E2E",
+            descripcion_canonica="TORNILLO ANCLAJE E2E",
+            categoria=CatalogoMaterial.Categoria.TORNILLERIA,
+            unidad_medida=CatalogoMaterial.UnidadMedida.UND,
+            costo_referencia=Decimal("2500.00"),
+        )
+
+        pt = CatalogoMaterial.objects.create(
+            codigo_nuevo="PT-E2E-01",
+            descripcion="Marco Estructural E2E",
+            descripcion_canonica="MARCO ESTRUCTURAL E2E",
+            categoria=CatalogoMaterial.Categoria.PRODUCTO_TERMINADO,
+            unidad_medida=CatalogoMaterial.UnidadMedida.UND,
+            costo_referencia=Decimal("0.00"),
+        )
+
+        # Adjuntar plano PDF válido mediante vista real (MaterialUpdateView)
+        self.client.force_login(self.supervisor)
+        pdf_bytes = b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n"
+        resp_plano_up = self.client.post(
+            reverse("core:material_update", kwargs={"pk": pt.pk}),
+            {
+                "codigo_nuevo": pt.codigo_nuevo,
+                "descripcion": pt.descripcion,
+                "categoria": pt.categoria,
+                "unidad_medida": pt.unidad_medida,
+                "peso_unitario_kg": "15.000",
+                "costo_referencia": "0.00",
+                "stock_minimo": "0.00",
+                "version_plano": "Rev. 01",
+                "activo": "on",
+                "plano_tecnico": SimpleUploadedFile("marco_e2e.pdf", pdf_bytes, content_type="application/pdf"),
+            },
+        )
+        self.assertEqual(resp_plano_up.status_code, 302)
+        pt.refresh_from_db()
+        self.assertTrue(pt.tiene_plano)
+        self.assertEqual(pt.version_plano, "Rev. 01")
+        resp_pdf = self.client.get(reverse("core:material_ver_plano", kwargs={"pk": pt.pk}))
+        self.assertEqual(resp_pdf.status_code, 200)
+        self.assertEqual(resp_pdf["Content-Type"], "application/pdf")
+        self.assertEqual(resp_pdf["X-Frame-Options"], "SAMEORIGIN")
+        resp_pdf.close()
+
+        # Armar Despiece Técnico ordenado vía inlineformset_factory (3,50 m tubo + 2 tornillos)
+        resp_bom = self.client.post(
+            reverse("core:material_despiece", kwargs={"pk": pt.pk}),
+            {
+                "bom-TOTAL_FORMS": "2",
+                "bom-INITIAL_FORMS": "0",
+                "bom-MIN_NUM_FORMS": "0",
+                "bom-MAX_NUM_FORMS": "1000",
+                "bom-0-orden": "10",
+                "bom-0-insumo": str(tubo.pk),
+                "bom-0-cantidad_unitaria": "3.5000",
+                "bom-0-unidad_consumo": "MT",
+                "bom-0-observacion": "Corte principal a 90°",
+                "bom-1-orden": "20",
+                "bom-1-insumo": str(insumo_extra.pk),
+                "bom-1-cantidad_unitaria": "2.0000",
+                "bom-1-unidad_consumo": "UND",
+                "bom-1-observacion": "Ensamble con fijación",
+            },
+        )
+        self.assertEqual(resp_bom.status_code, 302)
+        # Costo teórico PT = (3,50 m * $10.000/m) + (2 * $2.500) = $35.000 + $5.000 = $40.000
+        self.assertEqual(obtener_costo_unitario_bom_producto(pt), Decimal("40000.00"))
+
+        # ------------------------------------------------------------------
+        # 2. Compra al Kardex (entrada de 2 tubos a $60.000) -> saldo y costo
+        # ------------------------------------------------------------------
+        mov_compra = registrar_movimiento_kardex(
+            numero_documento="FC-E2E-001",
+            fecha_movimiento=date.today(),
+            material=tubo,
+            tipo_movimiento=MovimientoInventario.TipoMovimiento.ENTRADA_COMPRA,
+            cantidad=Decimal("2.0000"),
+            costo_unitario=Decimal("60000.00"),
+            registrado_por=self.almacen,
+            observaciones="Compra 2 tubos comerciales de 6m",
+        )
+        self.assertEqual(obtener_saldo_material(tubo), Decimal("2.0000"))
+        self.assertEqual(mov_compra.costo_unitario, Decimal("60000.00"))
+
+        # ------------------------------------------------------------------
+        # 3. Conjunto + Orden A + Consumo + Retal 2,50 m ($25.000) + Margen
+        # ------------------------------------------------------------------
+        conjunto = Conjunto.objects.create(codigo="KIT-E2E-01", nombre="Conjunto Modular E2E", activo=True)
+        ComponenteConjunto.objects.create(conjunto=conjunto, material=pt, cantidad_base=Decimal("1.0000"))
+
+        cot_a = CotizacionComercial.objects.create(
+            codigo_cotizacion="COT-E2E-A",
+            version=1,
+            cliente=self.cliente,
+            destino=self.destino,
+            fecha_emision=date.today(),
+            numero_orden_servicio="OS-E2E-A",
+            valor_venta_sin_iva=Decimal("250000.00"),
+            estado=CotizacionComercial.Estado.APROBADA,
+            creado_por=self.gerencia,
+        )
+        orden_a = OrdenProduccion.objects.create(
+            codigo_op="OP-E2E-A",
+            cotizacion=cot_a,
+            cliente=self.cliente,
+            destino=self.destino,
+            fecha_inicio=date.today(),
+            fecha_compromiso_entrega=date.today() + timedelta(days=8),
+            valor_venta_aprobado=Decimal("250000.00"),
+            meta_margen_pct=Decimal("60.00"),
+        )
+
+        # Explotar 2x KIT-E2E-01 en Orden A (2 PT x $40.000 = $80.000, snapshot congelado)
+        explotar_conjunto_en_orden(
+            orden=orden_a, conjunto=conjunto, cantidad_kits=Decimal("2"), usuario=self.admin
+        )
+        item_a = ItemOrdenProduccion.objects.get(orden=orden_a, producto=pt)
+        self.assertEqual(item_a.cantidad_ofertada, Decimal("2.00"))
+        self.assertEqual(item_a.costo_unitario_bom, Decimal("40000.00"))
+        self.assertEqual(item_a.costo_total_linea, Decimal("80000.00"))
+        self.assertEqual(DespieceItemOrden.objects.filter(item_orden=item_a).count(), 2)
+
+        # Cálculo de rendimiento al cortar 1 tubo de 6,00 m para 1 pieza de 3,50 m
+        rend = calcular_rendimiento_material(material=tubo, medida_pieza=Decimal("3.50"), cantidad_piezas=1)
+        self.assertEqual(rend["piezas_por_unidad"], 1)
+        self.assertEqual(rend["sobrante_ultima_unidad"], Decimal("2.5000"))
+        self.assertTrue(rend["es_retal_aprovechable"])
+        self.assertEqual(rend["valor_retal_estimado"], Decimal("25000.00"))
+
+        # Salida física de 1 tubo en Kardex + registro del retal de 2,50 m ($25.000)
+        registrar_movimiento_kardex(
+            numero_documento="SAL-E2E-A1",
+            fecha_movimiento=date.today(),
+            material=tubo,
+            tipo_movimiento=MovimientoInventario.TipoMovimiento.SALIDA_FABRICACION,
+            cantidad=Decimal("1.0000"),
+            costo_unitario=Decimal("60000.00"),
+            orden=orden_a,
+            registrado_por=self.almacen,
+        )
+        self.assertEqual(obtener_saldo_material(tubo), Decimal("1.0000"))
+
+        res_retal = registrar_corte_y_retal(
+            material=tubo,
+            orden_origen=orden_a,
+            medida_sobrante=rend["sobrante_ultima_unidad"],
+            ubicacion_bodega="Rack Retales E2E",
+            usuario=self.supervisor,
+        )
+        self.assertTrue(res_retal["creado"])
+        retal = res_retal["retal"]
+        self.assertEqual(retal.medida_disponible, Decimal("2.5000"))
+        self.assertEqual(retal.costo_proporcional, Decimal("25000.00"))
+        self.assertEqual(retal.estado, RetalMaterial.Estado.DISPONIBLE)
+
+        # Rentabilidad Orden A: $80.000 - $25.000 crédito retal = $55.000 -> utilidad $195.000 (margen 78,00 %)
+        rent_a = orden_a.calcular_rentabilidad()
+        self.assertEqual(rent_a["costo_piezas_neto"], Decimal("55000.00"))
+        self.assertEqual(rent_a["credito_retales_generados"], Decimal("25000.00"))
+        self.assertEqual(rent_a["utilidad_real"], Decimal("195000.00"))
+        self.assertEqual(rent_a["margen_real_pct"], Decimal("78.00"))
+        self.assertTrue(rent_a["cumple_meta"])
+
+        # ------------------------------------------------------------------
+        # 4. Orden B + Detección/Sugerencia de Retal + Traslado A -> B sin doble Kardex
+        # ------------------------------------------------------------------
+        cot_b = CotizacionComercial.objects.create(
+            codigo_cotizacion="COT-E2E-B",
+            version=1,
+            cliente=self.cliente,
+            destino=self.destino,
+            fecha_emision=date.today(),
+            numero_orden_servicio="OS-E2E-B",
+            valor_venta_sin_iva=Decimal("200000.00"),
+            estado=CotizacionComercial.Estado.APROBADA,
+            creado_por=self.gerencia,
+        )
+        orden_b = OrdenProduccion.objects.create(
+            codigo_op="OP-E2E-B",
+            cotizacion=cot_b,
+            cliente=self.cliente,
+            destino=self.destino,
+            fecha_inicio=date.today(),
+            fecha_compromiso_entrega=date.today() + timedelta(days=10),
+            valor_venta_aprobado=Decimal("200000.00"),
+        )
+        agregar_item_orden(orden=orden_b, producto=pt, cantidad_ofertada=Decimal("1.00"), usuario=self.admin)
+
+        # Verificar sugerencia automática del retal DISPONIBLE en Orden B
+        exp_b = calcular_explosion_bom_orden(orden_b)
+        alertas_b = obtener_alertas_retales_orden(orden_b, exp_b)
+        self.assertEqual(len(alertas_b), 1)
+        self.assertEqual(alertas_b[0]["mejor_retal"].pk, retal.pk)
+
+        self.client.force_login(self.supervisor)
+        resp_op_b = self.client.get(reverse("core:orden_detail", kwargs={"pk": orden_b.pk}))
+        self.assertEqual(resp_op_b.status_code, 200)
+        self.assertContains(resp_op_b, retal.codigo_retal)
+
+        # Reportar 1 unidad fabricada en Orden A y trasladarla a Orden B
+        registrar_produccion_item(item=item_a, cantidad_reportada=Decimal("1.00"), usuario=self.supervisor)
+        item_a.refresh_from_db()
+        self.assertEqual(item_a.cantidad_fabricada, Decimal("1.00"))
+        self.assertEqual(item_a.cantidad_pendiente, Decimal("1.00"))
+
+        kardex_antes_traslado = MovimientoInventario.objects.count()
+        trasladar_pieza_entre_ordenes(
+            fecha_traslado=date.today(),
+            item_origen=item_a,
+            orden_destino=orden_b,
+            cantidad=Decimal("1.00"),
+            cantidad_fabricada_a_trasladar=Decimal("1.00"),
+            registrado_por=self.supervisor,
+            observaciones="Traslado prioritario A -> B",
+        )
+        item_a.refresh_from_db()
+        item_b = ItemOrdenProduccion.objects.get(orden=orden_b, producto=pt)
+        self.assertEqual(item_a.cantidad_ofertada, Decimal("1.00"))
+        self.assertEqual(item_a.cantidad_fabricada, Decimal("0.00"))
+        self.assertEqual(item_b.cantidad_ofertada, Decimal("2.00"))
+        self.assertEqual(item_b.cantidad_fabricada, Decimal("1.00"))
+        self.assertEqual(item_b.cantidad_pendiente, Decimal("1.00"))
+
+        # Reutilizar el retal de 2,50 m en Orden B (sin tocar Kardex)
+        asignar_retal_a_orden(retal=retal, orden_destino=orden_b, usuario=self.almacen)
+        retal.refresh_from_db()
+        self.assertEqual(retal.estado, RetalMaterial.Estado.ASIGNADO)
+        self.assertEqual(retal.orden_destino_id, orden_b.pk)
+        # CERO movimientos adicionales en Kardex tras traslado y uso de retal
+        self.assertEqual(MovimientoInventario.objects.count(), kardex_antes_traslado)
+        self.assertEqual(obtener_saldo_material(tubo), Decimal("1.0000"))
+
+        # Rentabilidad final sin doble ajuste:
+        # Orden A: 1 PT ($40.000) - $25.000 retal = $15.000
+        # Orden B: 2 PT ($80.000) + $25.000 retal consumido = $105.000
+        self.assertEqual(orden_a.calcular_rentabilidad()["costo_piezas_neto"], Decimal("15000.00"))
+        self.assertEqual(orden_b.calcular_rentabilidad()["costo_piezas_neto"], Decimal("105000.00"))
+
+        # ------------------------------------------------------------------
+        # 5. Avance parcial + Bloqueo sobreproducción + Formato COP + RBAC Almacenista
+        # ------------------------------------------------------------------
+        registrar_produccion_item(item=item_b, cantidad_reportada=Decimal("0.50"), usuario=self.supervisor)
+        item_b.refresh_from_db()
+        self.assertEqual(item_b.cantidad_fabricada, Decimal("1.50"))
+        self.assertEqual(item_b.cantidad_pendiente, Decimal("0.50"))
+
+        # Tentativa de sobreproducción (+1,00 -> 2,50 > 2,00) SIN confirmación -> BLOQUEADA
+        with self.assertRaises(ValidationError):
+            registrar_produccion_item(
+                item=item_b,
+                cantidad_reportada=Decimal("1.00"),
+                confirmar_sobreproduccion=False,
+                usuario=self.supervisor,
+            )
+        item_b.refresh_from_db()
+        self.assertEqual(item_b.cantidad_fabricada, Decimal("1.50"))
+
+        # Verificar formato de moneda en HTML ($60.000 y $10.000)
+        self.client.force_login(self.gerencia)
+        resp_cat = self.client.get(reverse("core:material_list"))
+        self.assertContains(resp_cat, "$60.000")
+        self.assertContains(resp_cat, "$10.000")
+
+        # Validación estricta RBAC del rol Almacenista en vistas financieras y restringidas
+        self.client.force_login(self.almacen)
+        self.assertEqual(self.client.get(reverse("core:cotizacion_list")).status_code, 403)
+        self.assertEqual(self.client.get(reverse("core:flete_list")).status_code, 403)
+        self.assertEqual(self.client.get(reverse("core:informe_semanal")).status_code, 403)
+        self.assertEqual(self.client.get(reverse("core:auditoria_list")).status_code, 403)
+        self.assertEqual(self.client.get(reverse("core:material_despiece", kwargs={"pk": pt.pk})).status_code, 403)
+        self.assertEqual(self.client.post(reverse("core:traslado_list"), {"tipo_formulario": "pieza"}).status_code, 403)
+
+        # En orden_detail y retal_list puede entrar (200), pero SIN fuga de datos financieros
+        resp_op_alm = self.client.get(reverse("core:orden_detail", kwargs={"pk": orden_a.pk}))
+        self.assertEqual(resp_op_alm.status_code, 200)
+        self.assertNotContains(resp_op_alm, "Venta Aprobada")
+        self.assertNotContains(resp_op_alm, "$250.000")
+        resp_ret_alm = self.client.get(reverse("core:retal_list"))
+        self.assertEqual(resp_ret_alm.status_code, 200)
+        self.assertNotContains(resp_ret_alm, "$25.000")

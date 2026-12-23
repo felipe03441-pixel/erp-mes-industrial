@@ -1,0 +1,99 @@
+{% extends "base.html" %}
+{% block title %}{{ conjunto.codigo }} — {{ conjunto.nombre }}{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+  <div>
+    <h4 class="mb-0">
+      <span class="badge bg-primary me-2">{{ conjunto.codigo }}</span>{{ conjunto.nombre }}
+      {% if not conjunto.activo %}<span class="badge bg-secondary ms-1">Inactivo</span>{% endif %}
+    </h4>
+    <small class="text-muted">{{ conjunto.descripcion|default:"Plantilla virtual para explosión de componentes en Órdenes de Producción y Remisiones." }}</small>
+  </div>
+  <div class="d-flex gap-2">
+    {% if puede_gestionar %}
+      <a href="{% url 'core:conjunto_update' conjunto.pk %}" class="btn btn-outline-primary btn-sm">Editar Cabecera</a>
+    {% endif %}
+    <a href="{% url 'core:conjunto_list' %}" class="btn btn-outline-secondary btn-sm">Volver a Conjuntos</a>
+  </div>
+</div>
+
+<div class="row g-3">
+  <div class="col-lg-8">
+    <div class="card shadow-sm">
+      <div class="card-header fw-semibold small d-flex justify-content-between align-items-center">
+        <span>Componentes del Conjunto ({{ componentes|length }})</span>
+        <span class="text-muted fw-normal">Fórmula: (Cant. Base × Pedidos) + Cant. Fija</span>
+      </div>
+      <div class="table-responsive">
+        <table class="table table-sm table-striped align-middle mb-0 small">
+          <thead class="table-light">
+            <tr>
+              <th>Código</th>
+              <th>Material del Catálogo</th>
+              <th class="text-end">Cant. Base</th>
+              <th class="text-end">Fija (+)</th>
+              <th>Observación</th>
+              {% if puede_gestionar %}<th class="text-end">Quitar</th>{% endif %}
+            </tr>
+          </thead>
+          <tbody>
+            {% for comp in componentes %}
+            <tr>
+              <td class="fw-bold text-primary">{{ comp.material.codigo_nuevo }}</td>
+              <td>
+                {{ comp.material.descripcion }} <span class="badge bg-light text-dark border">{{ comp.material.unidad_medida }}</span>
+                {% if comp.material.tiene_plano %}
+                  <button type="button"
+                          class="btn btn-outline-info btn-sm py-0 px-2 ms-1 btn-ver-plano"
+                          data-plano-url="{% url 'core:material_ver_plano' comp.material.pk %}"
+                          data-plano-titulo="{{ comp.material.codigo_nuevo }} — {{ comp.material.descripcion }}"
+                          data-plano-version="{{ comp.material.version_plano }}"
+                          data-plano-tipo="{{ comp.material.tipo_plano }}">
+                    <i class="bi bi-file-earmark-ruled me-1"></i>Ver Plano{% if comp.material.version_plano %} ({{ comp.material.version_plano }}){% endif %}
+                  </button>
+                {% endif %}
+              </td>
+              <td class="text-end fw-semibold">{{ comp.cantidad_base|floatformat:2 }}</td>
+              <td class="text-end">{% if comp.cantidad_fija > 0 %}<span class="badge bg-warning text-dark">+{{ comp.cantidad_fija|floatformat:2 }}</span>{% else %}-{% endif %}</td>
+              <td class="text-muted">{{ comp.observaciones|default:"-" }}</td>
+              {% if puede_gestionar %}
+              <td class="text-end">
+                <form method="post" action="{% url 'core:conjunto_componente_delete' conjunto.pk comp.pk %}" class="d-inline" onsubmit="return confirm('¿Retirar {{ comp.material.codigo_nuevo }} de la plantilla?');">
+                  {% csrf_token %}
+                  <button type="submit" class="btn btn-outline-danger btn-sm py-0 px-2">&times;</button>
+                </form>
+              </td>
+              {% endif %}
+            </tr>
+            {% empty %}
+            <tr><td colspan="6" class="text-center text-muted py-3">Este conjunto aún no tiene componentes.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  {% if puede_gestionar %}
+  <div class="col-lg-4">
+    <div class="card shadow-sm">
+      <div class="card-header fw-semibold small bg-light">Agregar / Actualizar Componente</div>
+      <div class="card-body">
+        <form method="post">
+          {% csrf_token %}
+          {% for field in form_componente %}
+          <div class="mb-2">
+            <label class="form-label small fw-semibold" for="{{ field.id_for_label }}">{{ field.label }}</label>
+            {{ field }}
+            {% if field.help_text %}<div class="form-text small">{{ field.help_text }}</div>{% endif %}
+            {% for err in field.errors %}<div class="text-danger small">{{ err }}</div>{% endfor %}
+          </div>
+          {% endfor %}
+          <button type="submit" class="btn btn-primary btn-sm w-100 mt-2">Guardar Componente</button>
+        </form>
+      </div>
+    </div>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

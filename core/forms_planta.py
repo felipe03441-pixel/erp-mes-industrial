@@ -9,6 +9,7 @@ from .models import (
     Contratista,
     CostoMontajeContratista,
     HerramientaCustodia,
+    ItemOrdenProduccion,
     Maquina,
     Operario,
     OrdenProduccion,
@@ -49,6 +50,13 @@ class AsignacionPlantaForm(BootstrapFormMixin, forms.Form):
         ).order_by("fecha_compromiso_entrega"),
         label="Orden de Producción",
     )
+    item_orden = forms.ModelChoiceField(
+        queryset=ItemOrdenProduccion.objects.select_related("orden", "producto")
+        .exclude(orden__estado__in=[OrdenProduccion.Estado.CERRADA, OrdenProduccion.Estado.ANULADA])
+        .order_by("orden__codigo_op", "producto__codigo_nuevo"),
+        required=False,
+        label="Ítem de la OP (opcional)",
+    )
     operario = forms.ModelChoiceField(
         queryset=Operario.objects.filter(activo=True).order_by("nombre_completo"),
         label="Operario",
@@ -79,6 +87,14 @@ class AsignacionPlantaForm(BootstrapFormMixin, forms.Form):
         initial=AsignacionPlanta.EstadoTarea.EN_EJECUCION,
         label="Estado Inicial",
     )
+
+    def clean(self):
+        cleaned = super().clean()
+        orden = cleaned.get("orden")
+        item_orden = cleaned.get("item_orden")
+        if orden and item_orden and item_orden.orden_id != orden.id:
+            self.add_error("item_orden", "El ítem seleccionado no pertenece a la Orden de Producción elegida.")
+        return cleaned
 
 
 class ServicioExternoForm(BootstrapFormMixin, forms.Form):

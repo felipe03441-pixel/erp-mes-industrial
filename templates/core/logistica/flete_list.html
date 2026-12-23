@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load moneda %}
 {% block title %}Fletes Compartidos — ERP / MES{% endblock %}
 {% block content %}
 <div class="d-flex justify-content-between align-items-center mb-3">
@@ -22,11 +23,11 @@
             <div class="fw-semibold">{{ v.ruta_descripcion }}</div>
             <div class="small text-muted">{{ v.transportista_nombre }}{% if v.incluye_ayudante %} · Con ayudante{% endif %}</div>
           </td>
-          <td class="text-end fw-bold">${{ v.valor_total_viaje|floatformat:0 }}</td>
+          <td class="text-end fw-bold">{{ v.valor_total_viaje|cop }}</td>
           <td class="small">{{ v.get_tipo_prorrateo_display }}</td>
           <td class="small">
             {% for p in v.prorrateos.all %}
-              <div><strong>{{ p.orden.codigo_op }}</strong> ({{ p.destino.nombre_destino }}): ${{ p.monto_asignado|floatformat:0 }} ({{ p.porcentaje_asignado }}%)</div>
+              <div><strong>{{ p.orden.codigo_op }}</strong> ({{ p.destino.nombre_destino }}): {{ p.monto_asignado|cop }} ({{ p.porcentaje_asignado }}%)</div>
             {% endfor %}
           </td>
           <td>

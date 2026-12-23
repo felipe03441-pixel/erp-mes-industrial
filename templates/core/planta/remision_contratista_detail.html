@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load moneda %}
 {% block title %}{{ remision.numero_remision }} — Préstamo Contratista{% endblock %}
 {% block content %}
 <div class="d-flex justify-content-between align-items-center mb-3">
@@ -24,7 +25,7 @@
               <td class="fw-semibold">{{ d.herramienta.codigo_activo }}</td>
               <td>{{ d.herramienta.descripcion }}</td>
               <td><span class="badge {% if d.estado_item == 'EN_POSESION_CONTRATISTA' %}bg-warning text-dark{% elif d.estado_item == 'COBRADA_REPOSICION' %}bg-danger{% else %}bg-success{% endif %}">{{ d.get_estado_item_display }}</span></td>
-              <td class="text-end">${{ d.valor_reposicion_aplicado|floatformat:0 }}</td>
+              <td class="text-end">{{ d.valor_reposicion_aplicado|cop }}</td>
               {% if puede_operar %}
               <td>
                 {% if d.estado_item == 'EN_POSESION_CONTRATISTA' %}

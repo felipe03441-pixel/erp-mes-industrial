@@ -1,6 +1,19 @@
 {% extends "base.html" %}
+{% load moneda %}
 {% block title %}Catálogo y Saldos Kardex — ERP / MES{% endblock %}
 {% block content %}
+<!-- IMPORT_EXCEL_TOOLBAR -->
+{% if request.user.is_superuser or request.user.rol == 'ADMIN' or request.user.rol == 'SUPERVISOR' or request.user.rol == 'ALMACEN' %}
+<div class="d-flex justify-content-end gap-2 mb-2">
+  <a href="{% url 'core:material_plantilla_excel' %}" class="btn btn-outline-success btn-sm">
+    <i class="bi bi-file-earmark-excel me-1"></i>Plantilla Excel (.xlsx)
+  </a>
+  <a href="{% url 'core:material_importar_excel' %}" class="btn btn-success btn-sm">
+    <i class="bi bi-upload me-1"></i>Importar desde Excel
+  </a>
+</div>
+{% endif %}
+
 <div class="d-flex justify-content-between align-items-center mb-3">
   <h4 class="mb-0">Catálogo de Materiales y Saldos Kardex (SQL)</h4>
   {% if puede_editar %}
@@ -38,6 +51,8 @@
           <th class="text-end">Salidas</th>
           <th class="text-end">Saldo Actual</th>
           <th class="text-end">Stock Mín.</th>
+          <th>Despiece (PT)</th>
+          <th>Plano</th>
           {% if ver_costos %}<th class="text-end">Costo Ref.</th>{% endif %}
           {% if puede_editar %}<th class="text-end">Acción</th>{% endif %}
         </tr>
@@ -49,19 +64,52 @@
           <td class="small text-muted">
             {% for alias in m.codigos_antiguos.all %}<span class="badge bg-light text-dark border">{{ alias.codigo_antiguo }}</span> {% empty %}-{% endfor %}
           </td>
-          <td>{{ m.descripcion }}</td>
+          <td>
+            {{ m.descripcion }}
+            {% if m.longitud_o_cantidad_comercial > 1 %}
+              <div class="small text-muted">{{ m.get_unidad_compra_display }} × {{ m.longitud_o_cantidad_comercial|floatformat:2 }} {{ m.unidad_consumo_efectiva }}{% if ver_costos %} ({{ m.costo_unitario_consumo|cop }}/{{ m.unidad_consumo_efectiva }}){% endif %}</div>
+            {% endif %}
+          </td>
           <td><span class="badge bg-secondary">{{ m.get_categoria_display }}</span></td>
           <td class="text-end">{{ m.total_entradas|floatformat:2 }}</td>
           <td class="text-end">{{ m.total_salidas|floatformat:2 }}</td>
           <td class="text-end fw-bold">{{ m.saldo_actual|floatformat:2 }} {{ m.unidad_medida }}</td>
           <td class="text-end">{{ m.stock_minimo|floatformat:2 }}</td>
-          {% if ver_costos %}<td class="text-end">${{ m.costo_referencia|floatformat:0 }}</td>{% endif %}
+          <td class="text-nowrap">
+            {% if m.categoria == 'PRODUCTO_TERMINADO' %}
+              {% if m.num_insumos_bom > 0 %}
+                <span class="badge bg-success me-1">{{ m.num_insumos_bom }} insumo{{ m.num_insumos_bom|pluralize:"s" }}</span>
+              {% else %}
+                <span class="badge bg-light text-muted border me-1">Sin despiece</span>
+              {% endif %}
+              {% if puede_ver_bom %}
+                <a href="{% url 'core:material_despiece' m.pk %}" class="btn btn-outline-primary btn-sm py-0 px-2">Ver / Editar Despiece</a>
+              {% endif %}
+            {% else %}
+              <span class="text-muted small">-</span>
+            {% endif %}
+          </td>
+          <td class="text-nowrap">
+            {% if m.tiene_plano %}
+              <button type="button"
+                      class="btn btn-outline-info btn-sm py-0 px-2 btn-ver-plano"
+                      data-plano-url="{% url 'core:material_ver_plano' m.pk %}"
+                      data-plano-titulo="{{ m.codigo_nuevo }} — {{ m.descripcion }}"
+                      data-plano-version="{{ m.version_plano }}"
+                      data-plano-tipo="{{ m.tipo_plano }}">
+                <i class="bi bi-file-earmark-ruled me-1"></i>Ver Plano{% if m.version_plano %} <span class="badge bg-info text-dark ms-1">{{ m.version_plano }}</span>{% endif %}
+              </button>
+            {% else %}
+              <span class="text-muted small">-</span>
+            {% endif %}
+          </td>
+          {% if ver_costos %}<td class="text-end">{{ m.costo_referencia|cop }}</td>{% endif %}
           {% if puede_editar %}
           <td class="text-end"><a href="{% url 'core:material_update' m.pk %}" class="btn btn-outline-secondary btn-sm">Editar</a></td>
           {% endif %}
         </tr>
         {% empty %}
-        <tr><td colspan="10" class="text-center text-muted py-4">Sin materiales registrados.</td></tr>
+        <tr><td colspan="12" class="text-center text-muted py-4">Sin materiales registrados.</td></tr>
         {% endfor %}
       </tbody>
     </table>

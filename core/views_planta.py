@@ -167,7 +167,7 @@ class AsignacionPlantaListCreateView(RoleRequiredMixin, ListView):
     def get_queryset(self):
         # Priorización automática: 1) cronograma (fecha entrega OP) 2) complejidad (ALTA > MEDIA > BAJA)
         qs = (
-            AsignacionPlanta.objects.select_related("orden", "operario", "maquina")
+            AsignacionPlanta.objects.select_related("orden", "item_orden__producto", "operario", "maquina")
             .annotate(
                 prioridad_complejidad=Case(
                     When(complejidad=AsignacionPlanta.Complejidad.ALTA, then=1),
@@ -206,6 +206,7 @@ class AsignacionPlantaListCreateView(RoleRequiredMixin, ListView):
             try:
                 asig = registrar_asignacion_planta(
                     orden=cd["orden"],
+                    item_orden=cd.get("item_orden"),
                     operario=cd["operario"],
                     maquina=cd["maquina"],
                     fecha_trabajo=cd["fecha_trabajo"],

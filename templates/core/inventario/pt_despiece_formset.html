@@ -1,0 +1,267 @@
+{% extends "base.html" %}
+{% load moneda %}
+{% block title %}Despiece Técnico — {{ pt.codigo_nuevo }}{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+  <div>
+    <h4 class="mb-0">
+      <i class="bi bi-diagram-3 text-primary me-2"></i>Despiece Técnico (Receta Maestra) — <span class="text-primary">{{ pt.codigo_nuevo }}</span>
+    </h4>
+    <small class="text-muted">{{ pt.descripcion }} · Unidad: {{ pt.unidad_medida }} · Editar esta receta NO altera órdenes ya creadas o cerradas.</small>
+  </div>
+  <div class="d-flex gap-2">
+    {% if pt.tiene_plano %}
+      <button type="button"
+              class="btn btn-outline-info btn-sm btn-ver-plano"
+              data-plano-url="{% url 'core:material_ver_plano' pt.pk %}"
+              data-plano-titulo="{{ pt.codigo_nuevo }} — {{ pt.descripcion }}"
+              data-plano-version="{{ pt.version_plano }}"
+              data-plano-tipo="{{ pt.tipo_plano }}">
+        <i class="bi bi-file-earmark-ruled me-1"></i>Ver Plano{% if pt.version_plano %} ({{ pt.version_plano }}){% endif %}
+      </button>
+    {% endif %}
+    <a href="{% url 'core:bom_list' %}?pt={{ pt.pk }}" class="btn btn-outline-secondary btn-sm">Lista BOM</a>
+    <a href="{% url 'core:material_list' %}" class="btn btn-outline-secondary btn-sm">← Catálogo</a>
+  </div>
+</div>
+
+<div class="row g-3 mb-3">
+  <div class="col-md-4">
+    <div class="card shadow-sm border-0 border-start border-4 border-primary">
+      <div class="card-body py-2 px-3">
+        <div class="text-muted small">Insumos Configurados</div>
+        <div class="fs-5 fw-bold" id="kpi-num-insumos">{{ reglas|length }} insumo{{ reglas|length|pluralize:"s" }}</div>
+      </div>
+    </div>
+  </div>
+  <div class="col-md-4">
+    <div class="card shadow-sm border-0 border-start border-4 border-success">
+      <div class="card-body py-2 px-3">
+        <div class="text-muted small">Costo Total Teórico de Fabricación (1 {{ pt.unidad_medida }})</div>
+        <div class="fs-5 fw-bold text-success" id="kpi-costo-teorico">{{ costo_total_teorico|cop }}</div>
+      </div>
+    </div>
+  </div>
+  <div class="col-md-4">
+    <div class="card shadow-sm border-0 border-start border-4 border-secondary">
+      <div class="card-body py-2 px-3">
+        <div class="text-muted small">Costo Referencia en Catálogo</div>
+        <div class="fs-5 fw-bold">{{ pt.costo_referencia|cop }}</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+{% if puede_editar %}
+<form method="post" id="form-despiece-pt" novalidate>
+  {% csrf_token %}
+  {{ formset.management_form }}
+  {% if formset.non_form_errors %}
+    <div class="alert alert-danger py-2 small">{{ formset.non_form_errors }}</div>
+  {% endif %}
+  <div class="card shadow-sm border-0">
+    <div class="card-header bg-white d-flex justify-content-between align-items-center py-2">
+      <span class="fw-semibold small">Tabla Estructurada de Insumos / Materias Primas</span>
+      <button type="button" id="btn-agregar-fila-bom" class="btn btn-outline-success btn-sm">
+        <i class="bi bi-plus-circle me-1"></i>+ Agregar fila de insumo
+      </button>
+    </div>
+    <div class="table-responsive">
+      <table class="table table-sm table-hover align-middle mb-0 small" id="tabla-despiece-pt">
+        <thead class="table-light">
+          <tr>
+            <th style="width:80px;" class="text-center">Orden (#)</th>
+            <th style="min-width:260px;">Insumo / Materia Prima</th>
+            <th style="width:130px;" class="text-end">Cantidad / Medida</th>
+            <th style="width:120px;">Unidad</th>
+            <th style="width:115px;" class="text-end">Costo Unit.</th>
+            <th style="width:125px;" class="text-end">Subtotal</th>
+            <th style="min-width:190px;">Observación</th>
+            <th style="width:75px;" class="text-center">Eliminar</th>
+          </tr>
+        </thead>
+        <tbody id="bom-formset-body">
+          {% for f in formset %}
+          <tr class="bom-row">
+            <td>
+              {{ f.id }}
+              {{ f.orden }}
+              {% for err in f.orden.errors %}<div class="text-danger small">{{ err }}</div>{% endfor %}
+            </td>
+            <td>
+              {{ f.insumo }}
+              {% for err in f.insumo.errors %}<div class="text-danger small">{{ err }}</div>{% endfor %}
+              {% for err in f.non_field_errors %}<div class="text-danger small">{{ err }}</div>{% endfor %}
+            </td>
+            <td>
+              {{ f.cantidad_unitaria }}
+              {% for err in f.cantidad_unitaria.errors %}<div class="text-danger small">{{ err }}</div>{% endfor %}
+            </td>
+            <td>
+              {{ f.unidad_consumo }}
+              {% for err in f.unidad_consumo.errors %}<div class="text-danger small">{{ err }}</div>{% endfor %}
+            </td>
+            <td class="text-end fw-semibold text-muted js-bom-costo-unit">
+              {% if f.instance.pk %}{{ f.instance.costo_unitario_proporcional|cop }}{% else %}$0{% endif %}
+            </td>
+            <td class="text-end fw-bold text-primary js-bom-subtotal">
+              {% if f.instance.pk %}{{ f.instance.subtotal_costo|cop }}{% else %}$0{% endif %}
+            </td>
+            <td>
+              {{ f.observacion }}
+              {% for err in f.observacion.errors %}<div class="text-danger small">{{ err }}</div>{% endfor %}
+            </td>
+            <td class="text-center">
+              {% if formset.can_delete %}
+                <div class="form-check d-inline-block">{{ f.DELETE }}</div>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+        <tfoot class="table-light">
+          <tr>
+            <th colspan="5" class="text-end">Costo Total Teórico del Producto Terminado:</th>
+            <th class="text-end fs-6 text-success" id="tfoot-costo-teorico">{{ costo_total_teorico|cop }}</th>
+            <th colspan="2"></th>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+    <div class="card-footer bg-white d-flex justify-content-between align-items-center">
+      <small class="text-muted">El costo unitario toma automáticamente el costo proporcional por unidad de consumo (ej. $/m en tubos de 6 m).</small>
+      <button type="submit" class="btn btn-primary btn-sm">
+        <i class="bi bi-save me-1"></i>Guardar Despiece Técnico
+      </button>
+    </div>
+  </div>
+</form>
+
+<template id="bom-empty-row-template">
+  <tr class="bom-row">
+    <td>{{ formset.empty_form.id }}{{ formset.empty_form.orden }}</td>
+    <td>{{ formset.empty_form.insumo }}</td>
+    <td>{{ formset.empty_form.cantidad_unitaria }}</td>
+    <td>{{ formset.empty_form.unidad_consumo }}</td>
+    <td class="text-end fw-semibold text-muted js-bom-costo-unit">$0</td>
+    <td class="text-end fw-bold text-primary js-bom-subtotal">$0</td>
+    <td>{{ formset.empty_form.observacion }}</td>
+    <td class="text-center"><div class="form-check d-inline-block">{{ formset.empty_form.DELETE }}</div></td>
+  </tr>
+</template>
+
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+  const insumosMeta = {{ insumos_meta_json|safe }};
+  const tbody = document.getElementById("bom-formset-body");
+  const totalFormsInput = document.getElementById("id_bom-TOTAL_FORMS");
+  const addBtn = document.getElementById("btn-agregar-fila-bom");
+  const tpl = document.getElementById("bom-empty-row-template");
+  const kpiCosto = document.getElementById("kpi-costo-teorico");
+  const tfootCosto = document.getElementById("tfoot-costo-teorico");
+
+  function fmtCOP(num) {
+    const rounded = Math.round(num || 0);
+    const sign = rounded < 0 ? "-" : "";
+    const absStr = Math.abs(rounded).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+    return `${sign}$${absStr}`;
+  }
+
+  function recalcularTabla() {
+    let total = 0;
+    tbody.querySelectorAll("tr.bom-row").forEach((row) => {
+      const delChk = row.querySelector('input[name$="-DELETE"]');
+      if (delChk && delChk.checked) {
+        row.classList.add("table-danger", "opacity-50");
+        return;
+      }
+      row.classList.remove("table-danger", "opacity-50");
+      const insSel = row.querySelector(".js-bom-insumo");
+      const qtyInp = row.querySelector(".js-bom-qty");
+      const unitSel = row.querySelector(".js-bom-unit");
+      const costCell = row.querySelector(".js-bom-costo-unit");
+      const subCell = row.querySelector(".js-bom-subtotal");
+      if (!insSel || !qtyInp) return;
+
+      const meta = insumosMeta[insSel.value];
+      const qty = parseFloat(String(qtyInp.value || "0").replace(",", ".")) || 0;
+      const unitCost = meta ? meta.costo : 0;
+      if (meta && unitSel && !unitSel.value && meta.unidad) {
+        unitSel.value = meta.unidad;
+      }
+      const sub = qty * unitCost;
+      if (costCell) costCell.textContent = fmtCOP(unitCost);
+      if (subCell) subCell.textContent = fmtCOP(sub);
+      total += sub;
+    });
+    if (kpiCosto) kpiCosto.textContent = fmtCOP(total);
+    if (tfootCosto) tfootCosto.textContent = fmtCOP(total);
+  }
+
+  tbody.addEventListener("change", recalcularTabla);
+  tbody.addEventListener("input", recalcularTabla);
+
+  if (addBtn && tpl && totalFormsInput) {
+    addBtn.addEventListener("click", function () {
+      const idx = parseInt(totalFormsInput.value, 10) || 0;
+      const html = tpl.innerHTML.replace(/__prefix__/g, String(idx));
+      const temp = document.createElement("tbody");
+      temp.innerHTML = html.trim();
+      const newRow = temp.firstElementChild;
+      const ordenInp = newRow.querySelector('input[name$="-orden"]');
+      if (ordenInp) {
+        ordenInp.value = String((idx + 1) * 10);
+      }
+      tbody.appendChild(newRow);
+      totalFormsInput.value = String(idx + 1);
+      recalcularTabla();
+    });
+  }
+
+  recalcularTabla();
+});
+</script>
+
+{% else %}
+<div class="card shadow-sm border-0">
+  <div class="card-header bg-white fw-semibold small">Insumos y Materias Primas del PT (Solo Lectura)</div>
+  <div class="table-responsive">
+    <table class="table table-sm table-hover align-middle mb-0 small">
+      <thead class="table-light">
+        <tr>
+          <th class="text-center">Orden (#)</th>
+          <th>Insumo / Materia Prima</th>
+          <th class="text-end">Cantidad / Medida</th>
+          <th>Unidad</th>
+          <th class="text-end">Costo Unit.</th>
+          <th class="text-end">Subtotal</th>
+          <th>Observación</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for r in reglas %}
+        <tr>
+          <td class="text-center fw-semibold">{{ r.orden }}</td>
+          <td><strong>{{ r.insumo.codigo_nuevo }}</strong> — {{ r.insumo.descripcion }}</td>
+          <td class="text-end">{{ r.cantidad_unitaria|floatformat:4 }}</td>
+          <td>{{ r.unidad_consumo_efectiva }}</td>
+          <td class="text-end">{{ r.costo_unitario_proporcional|cop }}</td>
+          <td class="text-end fw-bold">{{ r.subtotal_costo|cop }}</td>
+          <td class="text-muted">{{ r.observacion|default:"-" }}</td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="7" class="text-center text-muted py-4">Este Producto Terminado aún no tiene despiece configurado.</td></tr>
+        {% endfor %}
+      </tbody>
+      <tfoot class="table-light">
+        <tr>
+          <th colspan="5" class="text-end">Costo Total Teórico de Fabricación:</th>
+          <th class="text-end text-success">{{ costo_total_teorico|cop }}</th>
+          <th></th>
+        </tr>
+      </tfoot>
+    </table>
+  </div>
+</div>
+{% endif %}
+{% endblock %}

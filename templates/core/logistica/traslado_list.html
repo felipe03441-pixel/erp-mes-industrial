@@ -1,37 +1,53 @@
 {% extends "base.html" %}
+{% load moneda %}
 {% block title %}Traslados entre Órdenes — ERP / MES{% endblock %}
 {% block content %}
-<div class="d-flex justify-content-between align-items-center mb-3">
+<div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
   <div>
-    <h4 class="mb-0">Traslados Contables entre Órdenes</h4>
-    <small class="text-muted">Resta el costo en la Orden Origen (−) y lo suma en la Orden Destino (+) sin duplicar salidas en Kardex.</small>
+    <h4 class="mb-0">Traslados entre Órdenes / Proyectos</h4>
+    <small class="text-muted">Soporta piezas (pendientes o fabricadas), conjuntos explotados, materia prima asignada, retales y reclasificaciones sin duplicar salidas en Kardex.</small>
   </div>
   {% if not es_almacen %}
-    <span class="badge bg-primary fs-6">Total Reclasificado: ${{ total_trasladado|floatformat:0 }}</span>
+    <span class="badge bg-primary fs-6">Total Reclasificado: {{ total_trasladado|cop }}</span>
   {% endif %}
 </div>
 <div class="row g-4">
-  <div class="col-lg-{% if puede_registrar %}8{% else %}12{% endif %}">
+  <div class="col-lg-{% if puede_registrar %}7{% else %}12{% endif %}">
     <div class="card shadow-sm border-0">
       <div class="table-responsive">
-        <table class="table table-sm table-hover align-middle mb-0">
+        <table class="table table-sm table-hover align-middle mb-0 small">
           <thead class="table-light">
-            <tr><th>Fecha</th><th>Remisión</th><th>Origen (−)</th><th>Destino (+)</th><th>Rubro</th><th>Concepto</th><th class="text-end">Cant.</th>{% if not es_almacen %}<th class="text-end">Costo Total</th>{% endif %}</tr>
+            <tr>
+              <th>Fecha</th>
+              <th>Tipo</th>
+              <th>Origen (−)</th>
+              <th>Destino (+)</th>
+              <th>Concepto / Pieza</th>
+              <th class="text-end">Cant.</th>
+              {% if not es_almacen %}<th class="text-end">Costo Total</th>{% endif %}
+            </tr>
           </thead>
           <tbody>
             {% for t in traslados %}
             <tr>
-              <td>{{ t.fecha_traslado }}</td>
-              <td class="small">{{ t.remision_origen.numero_remision }}</td>
+              <td class="text-nowrap">{{ t.fecha_traslado }}</td>
+              <td>
+                <span class="badge bg-light text-dark border">{{ t.get_categoria_traslado_display }}</span>
+                {% if t.remision_origen %}<div class="text-muted" style="font-size:.72rem;">{{ t.remision_origen.numero_remision }}</div>{% endif %}
+              </td>
               <td><a href="{% url 'core:orden_detail' t.orden_origen.pk %}" class="badge bg-success text-decoration-none">{{ t.orden_origen.codigo_op }}</a></td>
               <td><a href="{% url 'core:orden_detail' t.orden_destino.pk %}" class="badge bg-danger text-decoration-none">{{ t.orden_destino.codigo_op }}</a></td>
-              <td class="small">{{ t.get_tipo_costo_display }}</td>
-              <td class="small">{{ t.descripcion }}</td>
-              <td class="text-end">{{ t.cantidad }}</td>
-              {% if not es_almacen %}<td class="text-end fw-semibold">${{ t.costo_total|floatformat:0 }}</td>{% endif %}
+              <td>
+                {{ t.descripcion }}
+                {% if t.cantidad_fabricada_trasladada > 0 %}
+                  <div><span class="badge bg-info text-dark" style="font-size:.72rem;">Fabricadas trasladadas: {{ t.cantidad_fabricada_trasladada|floatformat:2 }}</span></div>
+                {% endif %}
+              </td>
+              <td class="text-end">{{ t.cantidad|floatformat:2 }}</td>
+              {% if not es_almacen %}<td class="text-end fw-semibold">{{ t.costo_total|cop }}</td>{% endif %}
             </tr>
             {% empty %}
-            <tr><td colspan="8" class="text-center text-muted py-4">Sin traslados registrados.</td></tr>
+            <tr><td colspan="7" class="text-center text-muted py-4">Sin traslados registrados.</td></tr>
             {% endfor %}
           </tbody>
         </table>
@@ -39,21 +55,97 @@
     </div>
   </div>
   {% if puede_registrar %}
-  <div class="col-lg-4">
+  <div class="col-lg-5">
     <div class="card shadow-sm border-0">
-      <div class="card-header bg-white fw-semibold">Registrar Traslado entre Órdenes</div>
-      <div class="card-body">
-        <form method="post" novalidate>
-          {% csrf_token %}
-          {% for field in form %}
-          <div class="mb-2">
-            <label class="form-label small fw-semibold" for="{{ field.id_for_label }}">{{ field.label }}</label>
-            {{ field }}
-            {% for err in field.errors %}<div class="text-danger small">{{ err }}</div>{% endfor %}
-          </div>
-          {% endfor %}
-          <button type="submit" class="btn btn-primary btn-sm w-100 mt-2">Aplicar Traslado (Suma Cero en Stock)</button>
-        </form>
+      <div class="card-header bg-white fw-semibold pb-0">
+        <div class="mb-2">Registrar Traslado entre Proyectos (Efecto Kardex = 0)</div>
+        <ul class="nav nav-tabs card-header-tabs small" role="tablist">
+          <li class="nav-item"><button class="nav-link {% if tab_activo == 'pieza' %}active{% endif %}" data-bs-toggle="tab" data-bs-target="#tab-pieza" type="button">Pieza</button></li>
+          <li class="nav-item"><button class="nav-link {% if tab_activo == 'conjunto' %}active{% endif %}" data-bs-toggle="tab" data-bs-target="#tab-conjunto" type="button">Conjunto</button></li>
+          <li class="nav-item"><button class="nav-link {% if tab_activo == 'materia_prima' %}active{% endif %}" data-bs-toggle="tab" data-bs-target="#tab-mp" type="button">Mat. Prima</button></li>
+          <li class="nav-item"><button class="nav-link {% if tab_activo == 'retal' %}active{% endif %}" data-bs-toggle="tab" data-bs-target="#tab-retal" type="button">Retal</button></li>
+          <li class="nav-item"><button class="nav-link {% if tab_activo == 'remision' %}active{% endif %}" data-bs-toggle="tab" data-bs-target="#tab-remision" type="button">Remisión</button></li>
+        </ul>
+      </div>
+      <div class="card-body tab-content">
+        <div class="tab-pane fade {% if tab_activo == 'pieza' %}show active{% endif %}" id="tab-pieza">
+          <form method="post" novalidate>
+            {% csrf_token %}
+            <input type="hidden" name="tipo_formulario" value="pieza">
+            {% for field in form_pieza %}
+            <div class="mb-2">
+              <label class="form-label small fw-semibold" for="{{ field.id_for_label }}">{{ field.label }}</label>
+              {{ field }}
+              {% for err in field.errors %}<div class="text-danger small">{{ err }}</div>{% endfor %}
+            </div>
+            {% endfor %}
+            <button type="submit" class="btn btn-primary btn-sm w-100 mt-2">Trasladar Pieza entre Órdenes</button>
+          </form>
+        </div>
+
+        <div class="tab-pane fade {% if tab_activo == 'conjunto' %}show active{% endif %}" id="tab-conjunto">
+          <form method="post" novalidate>
+            {% csrf_token %}
+            <input type="hidden" name="tipo_formulario" value="conjunto">
+            {% for field in form_conjunto %}
+            <div class="mb-2">
+              {% if field.field.widget.input_type == 'checkbox' %}
+                <div class="form-check mt-2">{{ field }} <label class="form-check-label small" for="{{ field.id_for_label }}">{{ field.label }}</label></div>
+              {% else %}
+                <label class="form-label small fw-semibold" for="{{ field.id_for_label }}">{{ field.label }}</label>
+                {{ field }}
+              {% endif %}
+              {% for err in field.errors %}<div class="text-danger small">{{ err }}</div>{% endfor %}
+            </div>
+            {% endfor %}
+            <button type="submit" class="btn btn-primary btn-sm w-100 mt-2">Trasladar Conjunto Explotado</button>
+          </form>
+        </div>
+
+        <div class="tab-pane fade {% if tab_activo == 'materia_prima' %}show active{% endif %}" id="tab-mp">
+          <form method="post" novalidate>
+            {% csrf_token %}
+            <input type="hidden" name="tipo_formulario" value="materia_prima">
+            {% for field in form_mp %}
+            <div class="mb-2">
+              <label class="form-label small fw-semibold" for="{{ field.id_for_label }}">{{ field.label }}</label>
+              {{ field }}
+              {% for err in field.errors %}<div class="text-danger small">{{ err }}</div>{% endfor %}
+            </div>
+            {% endfor %}
+            <button type="submit" class="btn btn-primary btn-sm w-100 mt-2">Trasladar Materia Prima</button>
+          </form>
+        </div>
+
+        <div class="tab-pane fade {% if tab_activo == 'retal' %}show active{% endif %}" id="tab-retal">
+          <form method="post" novalidate>
+            {% csrf_token %}
+            <input type="hidden" name="tipo_formulario" value="retal">
+            {% for field in form_retal %}
+            <div class="mb-2">
+              <label class="form-label small fw-semibold" for="{{ field.id_for_label }}">{{ field.label }}</label>
+              {{ field }}
+              {% for err in field.errors %}<div class="text-danger small">{{ err }}</div>{% endfor %}
+            </div>
+            {% endfor %}
+            <button type="submit" class="btn btn-primary btn-sm w-100 mt-2">Trasladar Retal a Orden Destino</button>
+          </form>
+        </div>
+
+        <div class="tab-pane fade {% if tab_activo == 'remision' %}show active{% endif %}" id="tab-remision">
+          <form method="post" novalidate>
+            {% csrf_token %}
+            <input type="hidden" name="tipo_formulario" value="remision">
+            {% for field in form %}
+            <div class="mb-2">
+              <label class="form-label small fw-semibold" for="{{ field.id_for_label }}">{{ field.label }}</label>
+              {{ field }}
+              {% for err in field.errors %}<div class="text-danger small">{{ err }}</div>{% endfor %}
+            </div>
+            {% endfor %}
+            <button type="submit" class="btn btn-primary btn-sm w-100 mt-2">Aplicar Reclasificación desde Remisión</button>
+          </form>
+        </div>
       </div>
     </div>
   </div>

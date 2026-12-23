@@ -24,6 +24,11 @@ from .views_inventario import (
     MaterialCreateView,
     MaterialListView,
     MaterialUpdateView,
+    ProductoTerminadoDespieceView,
+    RetalAsignarOrdenView,
+    RetalListCreateView,
+    RetalMarcarMermaView,
+    VerPlanoMaterialView,
 )
 from .views_logistica import (
     FleteCreateView,
@@ -77,6 +82,28 @@ from .views_reportes import (
     InformeSemanalView,
 )
 
+from .views_importacion import (
+    DescargarPlantillaBOMView,
+    DescargarPlantillaCatalogoView,
+    ImportarBOMExcelView,
+    ImportarCatalogoExcelView,
+)
+
+from .views_conjuntos import (
+    ComponenteConjuntoDeleteView,
+    ConjuntoCreateView,
+    ConjuntoDetailView,
+    ConjuntoListView,
+    ConjuntoUpdateView,
+    DescargarPlantillaConjuntosView,
+    ExplotarConjuntoOrdenView,
+    ExplotarConjuntoRemisionView,
+    ImportarConjuntosExcelView,
+    ItemOrdenAjustarView,
+    ItemOrdenEliminarView,
+    ItemOrdenReportarProduccionView,
+)
+
 app_name = "core"
 
 urlpatterns = [
@@ -99,8 +126,13 @@ urlpatterns = [
     path("inventario/catalogo/", MaterialListView.as_view(), name="material_list"),
     path("inventario/catalogo/nuevo/", MaterialCreateView.as_view(), name="material_create"),
     path("inventario/catalogo/<int:pk>/editar/", MaterialUpdateView.as_view(), name="material_update"),
+    path("inventario/catalogo/<int:pk>/plano/", VerPlanoMaterialView.as_view(), name="material_ver_plano"),
+    path("inventario/catalogo/<int:pk>/despiece/", ProductoTerminadoDespieceView.as_view(), name="material_despiece"),
     path("inventario/homologacion/", HomologacionListCreateView.as_view(), name="homologacion_list"),
     path("inventario/bom/", BOMListCreateView.as_view(), name="bom_list"),
+    path("inventario/retales/", RetalListCreateView.as_view(), name="retal_list"),
+    path("inventario/retales/<int:pk>/asignar/", RetalAsignarOrdenView.as_view(), name="retal_asignar"),
+    path("inventario/retales/<int:pk>/merma/", RetalMarcarMermaView.as_view(), name="retal_merma"),
     path("inventario/kardex/", KardexListCreateView.as_view(), name="kardex_list"),
     path("inventario/conteos/", ConteoFisicoListCreateView.as_view(), name="conteo_list"),
     # --- Módulo Logística (Despachos / Novedades / Traslados / Fletes Compartidos) ---
@@ -150,4 +182,21 @@ urlpatterns = [
     path("reportes/ordenes/<int:pk>/recordatorio.ics", ExportarOrdenICSView.as_view(), name="orden_ics"),
     path("reportes/calendario-entregas.ics", ExportarCalendarioActivoICSView.as_view(), name="calendario_entregas_ics"),
     path("reportes/auditoria/", AuditLogListView.as_view(), name="auditoria_list"),
+    path("inventario/materiales/plantilla-excel/", DescargarPlantillaCatalogoView.as_view(), name="material_plantilla_excel"),
+    path("inventario/materiales/importar-excel/", ImportarCatalogoExcelView.as_view(), name="material_importar_excel"),
+    path("inventario/bom/plantilla-excel/", DescargarPlantillaBOMView.as_view(), name="bom_plantilla_excel"),
+    path("inventario/bom/importar-excel/", ImportarBOMExcelView.as_view(), name="bom_importar_excel"),
+    # --- Conjuntos (Kits / Plantillas BOM), Modificaciones de OP y Avance de Fabricación ---
+    path("inventario/conjuntos/", ConjuntoListView.as_view(), name="conjunto_list"),
+    path("inventario/conjuntos/nuevo/", ConjuntoCreateView.as_view(), name="conjunto_create"),
+    path("inventario/conjuntos/plantilla-excel/", DescargarPlantillaConjuntosView.as_view(), name="conjunto_plantilla_excel"),
+    path("inventario/conjuntos/importar-excel/", ImportarConjuntosExcelView.as_view(), name="conjunto_importar_excel"),
+    path("inventario/conjuntos/<int:pk>/", ConjuntoDetailView.as_view(), name="conjunto_detail"),
+    path("inventario/conjuntos/<int:pk>/editar/", ConjuntoUpdateView.as_view(), name="conjunto_update"),
+    path("inventario/conjuntos/<int:pk>/componentes/<int:comp_pk>/eliminar/", ComponenteConjuntoDeleteView.as_view(), name="conjunto_componente_delete"),
+    path("comercial/ordenes/<int:pk>/explotar-conjunto/", ExplotarConjuntoOrdenView.as_view(), name="orden_explotar_conjunto"),
+    path("comercial/ordenes/<int:pk>/items/<int:item_pk>/ajustar/", ItemOrdenAjustarView.as_view(), name="orden_item_ajustar"),
+    path("comercial/ordenes/<int:pk>/items/<int:item_pk>/eliminar/", ItemOrdenEliminarView.as_view(), name="orden_item_eliminar"),
+    path("comercial/ordenes/<int:pk>/items/<int:item_pk>/reportar-produccion/", ItemOrdenReportarProduccionView.as_view(), name="orden_item_reportar_produccion"),
+    path("logistica/remisiones/<int:pk>/explotar-conjunto/", ExplotarConjuntoRemisionView.as_view(), name="remision_explotar_conjunto"),
 ]
